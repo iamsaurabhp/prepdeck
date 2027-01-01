@@ -81,12 +81,19 @@ function coursePicker(form, courses, student) {
       required minlength="3" maxlength="40" spellcheck="false" pattern="[a-zA-Z0-9._\\-]{3,40}" autofocus>
       <small>Use 3–40 letters, numbers, periods, underscores or hyphens. “admin” is reserved.</small></label>`}
     <div class="stack student-picker">
-      <div class="toolbar"><h3 id="course-access-title">Course access</h3><span class="pill" role="status"></span></div>
-      <small>Only assign courses you have permission to share. Leave all unchecked to give no course access.</small>
+      <h3 id="course-access-title">Course access</h3>
+      <small>Only assign courses you have permission to share.</small>
       <div class="row">
         <label class="search grow">${icon('search')}<input type="search" aria-label="Search courses" autocomplete="off"
           placeholder="Course, code or instructor" ${student ? 'autofocus' : ''}></label>
         <label class="checkbox"><input type="checkbox" name="only"> Selected only</label>
+      </div>
+      <div class="toolbar">
+        <div class="row">
+          ${button('select-all', 'Select all')}
+          ${button('clear-all', 'Clear all')}
+        </div>
+        <span class="pill" role="status"></span>
       </div>
       <div class="student-courses" role="group" aria-labelledby="course-access-title">
         ${list.map(c => `<label class="student-course"><input type="checkbox" name="course" value="${e(c.id)}" ${assigned.has(c.id) ? 'checked' : ''}>
@@ -99,6 +106,8 @@ function coursePicker(form, courses, student) {
     ${actions(student ? 'Save access' : 'Create invite')}`
   const search = form.querySelector('[type=search]')
   const only = form.elements.only
+  const selectAll = form.querySelector('[data-student=select-all]')
+  const clearAll = form.querySelector('[data-student=clear-all]')
   const status = form.querySelector('[role=status]')
   const empty = form.querySelector('.student-courses p')
   const choices = Array.from(form.querySelectorAll('.student-course'), label => ({
@@ -107,19 +116,34 @@ function coursePicker(form, courses, student) {
   const selected = () => choices.filter(c => c.input.checked).map(c => c.input.value)
   const submit = form.querySelector('[type=submit]')
   function filter() {
-    const terms = search.value.toLowerCase().trim().split(/\s+/)
-    let visible = 0
+    const query = search.value.trim().toLowerCase()
+    const terms = query.split(/\s+/)
+    let visible = 0, checked = 0
     for (const { label, input, text } of choices) {
       label.hidden = (only.checked && !input.checked) || !terms.every(term => text.includes(term))
-      if (!label.hidden) visible++
+      if (label.hidden) continue
+      visible++
+      if (input.checked) checked++
     }
     const ids = selected()
-    status.textContent = ids.length + ' selected'
+    status.textContent = ids.length + ' of ' + choices.length + ' selected'
+    selectAll.textContent = query ? 'Select matches (' + visible + ')' : 'Select all'
+    clearAll.textContent = query ? 'Clear matches' : 'Clear all'
+    selectAll.disabled = visible === checked
+    clearAll.disabled = checked === 0
     empty.hidden = !!visible
     empty.textContent = only.checked && !ids.length ? 'No selections yet. Clear “Selected only” to browse courses.' :
       !list.length ? 'No courses available.' : 'No matches. Try another course code or name.'
     if (student) submit.disabled = ids.length === assigned.size && ids.every(id => assigned.has(id))
   }
+  function setVisible(checked) {
+    for (const { label, input } of choices) {
+      if (!label.hidden) input.checked = checked
+    }
+    filter()
+  }
+  selectAll.onclick = () => setVisible(true)
+  clearAll.onclick = () => setVisible(false)
   form.oninput = filter
   search.onkeydown = ev => { if (ev.key === 'Enter') ev.preventDefault() }
   filter()

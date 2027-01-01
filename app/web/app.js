@@ -46,7 +46,12 @@ async function go(page,opts={},hold=false) {
   const root=document.createElement('div')
   root.className='stack view'
   const content=$('#content')
-  if(!hold){content.innerHTML='<div class="loading">Loading…</div>';window.scrollTo(0,0)}
+  if(!hold){
+    content.innerHTML='<div class="loading page-loading" role="status"><div class="boot-track" aria-hidden="true"></div><span></span></div>'
+    const titles={students:'students',practice:'practice',mock:'mock exams',quiz:'questions',result:'results',manage:'courses',settings:'settings'}
+    content.querySelector('span').textContent='Loading '+(titles[page]||'your library')+'…'
+    window.scrollTo(0,0)
+  }
   try{
     if(page==='home'){content.replaceChildren();return}
     if(page==='practice'||page==='mock')await setup(root,ui,page,opts)
@@ -206,13 +211,18 @@ document.addEventListener('click',async ev=>{
 })
 async function main(){
   try{
+    const status=$('#boot-status')
+    const retry=$('.boot-help a')
+    if(retry)retry.onclick=event=>{event.preventDefault();location.reload()}
     window.addEventListener('hashchange',()=>{
       const hash=location.hash.slice(1)
       if(new URLSearchParams(hash).has('invite')||['student','admin','students'].includes(hash))location.reload()
     })
     if(await prepareInvite($('#root')))return
     let loginError=''
+    if(status)status.textContent='Checking your session…'
     try{await prepare()}catch(err){loginError=err.message}
+    if(status)status.textContent='Opening your library…'
     await init()
     if(!store.session.user){
       if(location.hash==='#students')sessionStorage.setItem('prepdeck:students','open')
@@ -226,6 +236,7 @@ async function main(){
     }
     const account=!store.session.local&&openAccount()&&!student()
     applyTheme()
+    if(status)status.textContent='Preparing your workspace…'
     await wasm()
     installGrader(correct)
     mount_app(store.session.user.login,!!store.session.local,date(Date.now()),student())

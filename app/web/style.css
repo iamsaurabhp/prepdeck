@@ -25,6 +25,45 @@ svg.icon{height:19px;width:19px;flex-shrink:0;vertical-align:middle}
 .sr-only{position:absolute;overflow:hidden;clip:rect(0,0,0,0);width:1px;height:1px;white-space:nowrap}
 .loading,.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;min-height:320px}
 .loading{min-height:92vh;padding:22px}
+.boot{
+  min-height:100vh;min-height:100dvh;display:grid;place-items:center;text-align:center;isolation:isolate;
+  position:relative;overflow:hidden;padding:36px 16px 84px;
+  background:radial-gradient(ellipse at 50% 45%,var(--panel) 8%,transparent 65%),
+    radial-gradient(ellipse at left top,#8375ff19,transparent 55%),
+    radial-gradient(ellipse at right bottom,#53dfbf1a,transparent 55%),var(--bg)
+}
+.boot::before{
+  content:"";position:absolute;inset:0;z-index:-1;opacity:.22;
+  background:radial-gradient(circle,var(--accent) 1px,transparent 1.2px) center/22px 22px;
+  mask-image:radial-gradient(ellipse 385px 300px at 50% 42%,transparent 20%,#0008 55%,transparent)
+}
+.boot-brand{position:relative;display:grid;justify-items:center}
+.boot-brand svg{display:block;box-shadow:0 14px 30px #5041df36,0 4px 10px #5041df1c;border-radius:29%}
+.boot-brand h1{font-size:clamp(34px,6vw,42px);letter-spacing:-.055em;font-weight:780;margin:17px 0 23px}
+.boot-track{height:5px;width:min(214px,66vw);border-radius:8px;overflow:hidden;background:var(--soft)}
+.boot-track::after{
+  content:"";display:block;width:52%;height:100%;border-radius:inherit;
+  background:linear-gradient(100deg,#6855f3,#7262ed 53%,#40c6b2)
+}
+#boot-status,.boot-help,.page-loading{font-size:14px;font-weight:550;color:var(--muted)}
+#boot-status{margin-top:12px}
+.boot-help{
+  position:absolute;top:calc(100% + 19px);width:min(340px,90vw);
+  visibility:hidden;animation:boot-help 0s 10s forwards
+}
+.boot-help a{font-weight:700;text-underline-offset:3px}
+@keyframes boot-help{to{visibility:visible}}
+.page-loading{min-height:clamp(160px,45vh,420px);gap:12px}
+.page-loading .boot-track{width:144px;height:4px}
+@media(prefers-reduced-motion:no-preference){
+  .boot-deck path{animation:boot-lift 1.8s ease-in-out infinite}
+  .boot-deck path:nth-child(2){animation-delay:-.12s}
+  .boot-deck path:nth-child(3){animation-delay:-.24s}
+  .boot-track::after{animation:boot-sweep 1.2s cubic-bezier(.5,0,.5,1) infinite alternate}
+  @keyframes boot-lift{0%,50%,100%{transform:translateY(0)}25%{transform:translateY(-5px)}}
+  @keyframes boot-sweep{to{transform:translateX(92%)}}
+}
+@media(prefers-reduced-motion:reduce){.boot-track::after{width:100%}}
 .empty>.icon{width:40px;height:40px;color:var(--accent)}
 .login{align-items:center;max-width:420px}
 .stack{display:flex;flex-direction:column;gap:19px;min-width:0}

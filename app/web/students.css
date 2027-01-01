@@ -28,13 +28,17 @@ dialog:has(.student-dialog){width:min(660px,94vw);padding:clamp(16px,3vw,26px)}
 dialog:has(.student-compact){width:min(490px,94vw)}
 .student-dialog{gap:16px;overflow-wrap:anywhere}
 .student-dialog .muted:empty,.student-dialog [role=alert]:empty{display:none}
-.student-dialog .student-picker{gap:10px}
+.student-dialog:has(.student-picker){
+  gap:12px;
+  max-height:calc(90dvh - 2 * clamp(16px,3vw,26px) - 2px)
+}
+.student-dialog .student-picker{display:contents}
 .student-picker .checkbox{font-size:13px;font-weight:600;cursor:pointer;gap:7px}
 .student-picker .search.grow{flex:1 1 208px}
 .student-picker .search input[type=search]{width:100%}
 .student-picker .pill{font-variant-numeric:tabular-nums}
 .student-courses{
-  overflow-y:auto;overscroll-behavior:contain;max-height:clamp(150px,34dvh,370px);
+  overflow-y:auto;overscroll-behavior:contain;min-height:140px;max-height:370px;flex:0 1 370px;
   border:1px solid var(--line);border-radius:12px;scroll-padding-block:6px
 }
 .student-courses .muted{padding:18px;text-align:center}
