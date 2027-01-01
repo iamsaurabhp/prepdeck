@@ -124,6 +124,85 @@ test('a rejected offline course edit remains available as a draft after reopenin
   assert.equal(other.waiting(),false)
 })
 
+test('a permanently rejected edit cannot block unrelated autosaves or reappear on restart',async t=>{
+  harness(t)
+  const client=await import('../web/data.js?permanent')
+  await client.init()
+  await client.put('course','c',{id:'c',title:'Saved'})
+  const attempt=create()
+  const oversized={id:'c',title:'x'.repeat(1024*1024)}
+  const edit=client.put('course','c',oversized)
+  const save=client.put('attempt',attempt.id,attempt)
+  await assert.rejects(edit,/limit|1 MiB/)
+  await save
+  assert.equal(client.waiting(),false)
+  assert.equal(client.value('course','c').title,'Saved')
+  const second=await import('../web/data.js?permanent-reopened')
+  await second.init()
+  assert.equal(second.waiting(),false)
+  assert.equal(second.attempts()[0].id,attempt.id)
+  assert.equal(second.conflictDrafts()[0].value.title.length,oversized.title.length)
+})
+
+test('a server rejection rolls back to the last acknowledged version, while a transient failure retries',async t=>{
+  harness(t)
+  const client=await import('../web/data.js?retries')
+  await client.init()
+  const real=globalThis.fetch, first=Promise.withResolvers(), gate=Promise.withResolvers()
+  let status=200
+  globalThis.fetch=async(path,init)=>{
+    if(status!==200)return Response.json({error:'Save failed'},{status})
+    first.resolve()
+    await gate.promise
+    return real(path,init)
+  }
+  const edit=title=>client.put('course','c',{id:'c',title})
+  const start=edit('First')
+  await first.promise
+  const second=edit('Second')
+  status=400
+  gate.resolve()
+  await start
+  await assert.rejects(second,/Save failed/)
+  assert.equal(client.row('course','c').version,1)
+  assert.equal(client.value('course','c').title,'First')
+  status=503
+  await assert.rejects(edit('Third'),/Save failed/)
+  assert.equal(client.waiting(),true)
+  status=200
+  await client.flush()
+  assert.equal(client.row('course','c').version,2)
+  assert.equal(client.value('course','c').title,'Third')
+})
+
+test('a rejection keeps an update from another browser received while the save was pending',async t=>{
+  harness(t)
+  const one=await import('../web/data.js?overlap1'),two=await import('../web/data.js?overlap2')
+  await one.init()
+  await two.init()
+  await one.put('course','c',{id:'c',title:'Remote'})
+  const real=globalThis.fetch, read=Promise.withResolvers(), release=Promise.withResolvers(), reject=Promise.withResolvers()
+  globalThis.fetch=async(path,init)=>{
+    if(init.method==='PUT'){
+      await reject.promise
+      return Response.json({error:'Too large'},{status:413})
+    }
+    read.resolve()
+    await release.promise
+    return real(path,init)
+  }
+  const refresh=two.refresh()
+  await read.promise
+  const save=two.put('course','c',{id:'c',title:'Pending'})
+  release.resolve()
+  await refresh
+  assert.equal(two.value('course','c').title,'Pending')
+  reject.resolve()
+  await assert.rejects(save,/Too large/)
+  assert.equal(two.value('course','c').title,'Remote')
+  assert.equal(await two.refresh(),false)
+})
+
 const bankTest=i=>({id:'t'+i,questionsFile:'q/'+i+'.json',solutionsFile:'s/'+i+'.json'})
 function mockTests(t,barrier){
   const requests=new Map()

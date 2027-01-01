@@ -10,6 +10,119 @@ const bytes = () => randomBytes(32).toString('base64url')
 const fixture = () => ({ username: 'study.admin_1', salt: bytes(), proof: bytes() })
 const run = (env, path, init) => worker.fetch(new Request(host + path, init), env, {})
 
+test('switching account types ignores a late reply from a previous visit to Admin', async t => {
+  const {loginScreen} = await import('../web/account.js')
+  const win = {}
+  win.top = win
+  Object.assign(globalThis,{window:win,location:{hash:'#owner'},sessionStorage:{removeItem(){}}})
+  t.after(()=>{
+    delete globalThis.window
+    delete globalThis.location
+    delete globalThis.sessionStorage
+  })
+  const earlier = Promise.withResolvers()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path,'/api/admin')
+    return ++calls === 1 ? earlier.promise : Response.json({salt:null})
+  })
+  const mode = name => ({dataset:{mode:name},classList:{toggle(){}},setAttribute(){}})
+  const buttons = [mode('student'),mode('admin')]
+  const help = {}
+  const part = {replaceChildren(){},querySelector:()=>({querySelector:()=>({})}),querySelectorAll:()=>[]}
+  const owner = {classList:{add(){},remove(){}}}
+  const root = {
+    querySelectorAll:()=>buttons,
+    querySelector:s=>s==='.password-entry'?part:s==='.entry-help'?help:s==='#owner-login'?owner:{classList:{toggle(){}}}
+  }
+  const initial = loginScreen(root,true,'')
+  await buttons[0].onclick()
+  await buttons[1].onclick()
+  assert.equal(part.hidden,true)
+  earlier.resolve(Response.json({salt:'fixture'}))
+  await initial
+  assert.equal(calls,2)
+  assert.equal(part.hidden,true)
+  assert.match(help.innerHTML,/To add a username/)
+})
+
+test('course manager pagination brings the new page into view and moves keyboard focus', async t => {
+  const {manage} = await import('../web/manage.js')
+  const {store} = await import('../web/data.js')
+  const previous = store.catalog
+  t.after(()=>{store.catalog=previous})
+  store.catalog = {courses:Array.from({length:16},(_,i)=>({id:'c'+i,title:'Course '+(i+1),tests:[]}))}
+  const list = {
+    setAttribute(key,value){this[key]=value},
+    focus(){this.focused=true},
+    scrollIntoView({block}){this.block=block}
+  }
+  const root = {querySelector:s=>s==='[data-list]'?list:{}}
+  await manage(root,{e:String,icon:()=>'',toast:assert.fail})
+  const next = {dataset:{manage:'next'},closest:()=>null}
+  await root.onclick({target:{closest:()=>next}})
+  assert.match(list.innerHTML,/Course 16/)
+  assert.equal(list['aria-label'],'Courses, page 2 of 2')
+  assert.equal(list.focused,true)
+  assert.equal(list.block,'start')
+})
+
+test('question preview skips version requests until an earlier version exists', async t => {
+  const {manage} = await import('../web/manage.js?preview')
+  const {store} = await import('../web/data.js')
+  const previous = {catalog:store.catalog,rows:store.rows,loading:store.loading}
+  globalThis.document = {querySelector:()=>null}
+  t.after(()=>{Object.assign(store,previous);delete globalThis.document})
+  const question = (id,title) => ({id,number:1,version:0,testId:'t',domain:'Topic',
+    prompt:[{text:title}],options:[{id:'A',body:[{text:'Choice'}]}],key:['A'],explanation:[{text:'Explanation'}]})
+  const revisions = [{...question('custom','New'),added:true},question('edited','Updated')]
+  store.catalog = {courses:[{id:'c',title:'Course',tests:[{id:'t',title:'Test',questionsFile:'q',questionCount:2}]}]}
+  store.loading = new Map([['t',[question('base','Unchanged'),question('edited','Original text')]]])
+  store.rows = new Map(revisions.map(value=>['question/'+value.id,{kind:'question',id:value.id,version:1,value}]))
+  const fetch = t.mock.method(globalThis,'fetch',async path=>{
+    assert.equal(path,'/api/versions/question/edited')
+    return Response.json({records:[{version:1,updatedAt:123,value:revisions[1]}]})
+  })
+  const list = {setAttribute(){}}, preview = {}, select = {value:'0'}, restore = {}, close = {}
+  const root = {querySelector:s=>s==='[data-list]'?list:{}}
+  let html,closed=false
+  const ui = {e:String,icon:()=>'',toast:assert.fail,rerender:()=>manage(root,ui),close:()=>{closed=true},
+    modal:markup=>{
+      html=markup
+      const controls = {'[data-preview]':preview,'[data-done]':close}
+      if (html.includes('data-restore')) Object.assign(controls,{select,'[data-restore]':restore})
+      return {querySelector:s=>controls[s],setAttribute(){},addEventListener(){}}
+    }}
+  const press = (manage,item) => {
+    const button = {dataset:{manage},isConnected:true,closest:()=>({dataset:{item}})}
+    return root.onclick({target:{closest:()=>button}})
+  }
+  await ui.rerender()
+  await press('open','c')
+  await press('open','t')
+  assert.equal(list.innerHTML.match(/data-manage="preview"/g).length,2)
+  assert.equal(list.innerHTML.match(/data-manage="history"/g).length,1)
+  for (const id of ['base','custom']) {
+    await press('preview',id)
+    assert.match(html,/Question preview/)
+    assert.ok(html.indexOf('data-done') < html.indexOf('data-preview'))
+    assert.doesNotMatch(html,/data-restore|<select/)
+    assert.match(preview.innerHTML,/Choice.*Explanation/)
+    close.onclick()
+    assert.ok(closed)
+  }
+  assert.equal(fetch.mock.callCount(),0)
+  await press('history','edited')
+  assert.equal(fetch.mock.callCount(),1)
+  assert.match(html,/Question history/)
+  assert.match(preview.innerHTML,/Updated/)
+  assert.equal(restore.disabled,true)
+  select.value='1'
+  select.onchange()
+  assert.match(preview.innerHTML,/Original text/)
+  assert.equal(restore.disabled,false)
+})
+
 function setup(t) {
   const DB = openDatabase(':memory:')
   t.after(() => DB.close())

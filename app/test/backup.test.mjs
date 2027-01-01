@@ -137,3 +137,33 @@ test('a single revision and a complete chain still import when browser storage i
   assert.equal(value('question', 'other').prompt[0].text, 'Single')
   assert.equal((await revisions()).length, 3)
 })
+
+test('restoring and reopening revision-only attempts needs no original bank download',async t=>{
+  harness(t)
+  Object.assign(store.catalog.courses[0].tests[0],{questionsFile:'original.json',solutionsFile:'answers.json'})
+  assert.equal((await importData(file(backup()))).added,4)
+  const saved=value('attempt','attempt-2')
+  assert.equal((await loadAttempt(saved))[0].prompt[0].text,'Original')
+})
+
+test('a backup checks original question IDs without requesting solutions',async t=>{
+  harness(t)
+  Object.assign(store.catalog.courses[0].tests[0],{questionsFile:'base.json',solutionsFile:'solutions.json'})
+  const dispatch=globalThis.fetch
+  const requests=[]
+  t.mock.method(globalThis,'fetch',async(path,opts)=>{
+    if(!path.startsWith('/bank/'))return dispatch(path,opts)
+    requests.push(path)
+    return Response.json({questions:[{id:'q'}]})
+  })
+  const data=backup()
+  data.history=[]
+  data.records=[attempt(1),attempt(2)]
+  for(const record of data.records)record.value.revisions={}
+  data.records[1].value.ids=['unavailable']
+  const result=await importData(file(data))
+  assert.equal(result.added,1)
+  assert.equal(result.skipped,1)
+  assert.deepEqual(requests,['/bank/base.json'])
+  store.tests.clear()
+})

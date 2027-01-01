@@ -23,6 +23,38 @@ const preference = theme => ({ version:0, value:{ theme, size:10, favorite:'' } 
 const rosterPath = '/api/students'
 const create = (username, courseIds=[]) => ({ action:'create', username, courseIds })
 
+test('archived assignments alone cannot enable saving access or trigger a sign-out', async t => {
+  const {students} = await import('../web/students.js')
+  const person = {id:'learner',username:'learner',active:true,enrolled:true,completed:0,courseIds:['alpha','archived']}
+  t.mock.method(globalThis,'fetch',async (path,init)=>{
+    assert.equal(path,'/api/students')
+    assert.equal(init.method,undefined)
+    return Response.json({courses,students:[person]})
+  })
+  const submit = {}, search = {value:''}
+  const labels = courses.map(c=>({
+    textContent:c.title,input:{value:c.id,checked:c.id==='alpha'},querySelector(){return this.input}
+  }))
+  const form = {
+    elements:{only:{checked:false}},
+    querySelectorAll:()=>labels,
+    querySelector:s=>s==='[type=submit]'?submit:s==='[type=search]'?search:{focus(){}}
+  }
+  const dialog = {querySelector:()=>form,addEventListener(){},setAttribute(){}}
+  const root = {}
+  await students(root,{modal:()=>dialog})
+  const button={dataset:{student:'access'},closest:()=>({dataset:{index:'0'}})}
+  await root.onclick({target:{closest:()=>button}})
+  assert.match(form.innerHTML,/One assigned course is unavailable/)
+  assert.equal(submit.disabled,true)
+  labels[1].input.checked=true
+  form.oninput()
+  assert.equal(submit.disabled,false)
+  labels[1].input.checked=false
+  form.oninput()
+  assert.equal(submit.disabled,true)
+})
+
 function client(env, headers={}) {
   async function send(path, method='GET', data, extra={}) {
     const request = new Request(host + path, {

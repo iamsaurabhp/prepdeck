@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {store,value,put,flush,loadAttempt,attempts} from '../web/data.js'
 import {newAttempt,score} from '../web/engine.js'
-import {leaveQuiz,openAttempt,setup} from '../web/quiz.js'
+import {leaveQuiz,openAttempt,setup,summary} from '../web/quiz.js'
 
 const record=(kind,item,version=1)=>store.rows.set(kind+'/'+item.id,{kind,id:item.id,value:item,version})
-const click=(root,cmd,pick)=>root.onclick({target:{closest:selector=>{
+const click=(root,cmd,pick)=>root.onclick({preventDefault(){},target:{closest:selector=>{
   if(selector==='button')return {dataset:{q:cmd}}
   if(selector==='.choice')return {querySelector:()=>({dataset:{pick}})}
 }}})
@@ -31,7 +31,7 @@ function harness(t){
   })
   store.session={local:true}
   store.catalog={courses:[{id:'c',title:'Course',examCode:'EX',tests:[{id:'t',title:'Test'}]}]}
-  const form={elements:{course:{},test:{},topic:{value:''},filter:{value:'all'},size:{value:10},
+  const form={elements:{course:{},test:{},topic:{value:''},filter:{value:'all',options:[{value:'all'},{value:'saved'}]},size:{value:10},
     randomize:{checked:false},minutes:{value:0},pass:{value:75}},querySelector:()=>({})}
   const root={querySelector:s=>s==='form'?form:null,querySelectorAll:()=>[]}
   const ui={go(page,opts){routes.push([page,opts]);leaveQuiz()}}
@@ -142,6 +142,140 @@ test('a refresh during load cannot re-grade an expired session already submitted
   await opening
   assert.match(root.innerHTML,/Your answer · A/)
   assert.doesNotMatch(root.innerHTML,/data-q="finish"/)
+  assert.equal(writes.length,0)
+})
+
+test('practice remembers the selected size across small and empty pools and counts only the chosen topic',async t=>{
+  const {q,root,ui,form}=mapHarness(t)
+  record('question',{...q,id:'fourth',domain:'Other'})
+  const {topic,filter,size}=form.elements
+  await setup(root,ui,'practice',{})
+  size.value=3
+  size.oninput()
+  topic.value='Other'
+  topic.onchange()
+  assert.equal(size.value,1)
+  assert.equal(filter.options[0].textContent,'All questions (1)')
+  filter.value='saved'
+  filter.onchange()
+  assert.equal(size.disabled,true)
+  topic.value=''
+  filter.value='all'
+  filter.onchange()
+  assert.equal(size.disabled,false)
+  assert.equal(size.value,3)
+  assert.equal(filter.options[0].textContent,'All questions (4)')
+})
+
+test('quick practice respects the selected default size without altering the source pool',async t=>{
+  const {root,ui,routes}=mapHarness(t)
+  record('settings',{id:'preferences',size:2})
+  await setup(root,ui,'practice',{quick:true})
+  const [a]=attempts()
+  assert.equal(new Set(a.ids).size,2)
+  assert.equal(a.ids.length,2)
+  assert.deepEqual(routes,[['quiz',{id:a.id}]])
+})
+
+test('a temporary network failure at launch opens the same staged mock instead of leaving a hidden timer',async t=>{
+  const {root,ui,form,network,routes,writes}=harness(t)
+  await setup(root,ui,'mock',{})
+  form.elements.minutes.value=10
+  network.offline=true
+  await form.onsubmit({preventDefault(){}})
+  const [a]=attempts()
+  assert.deepEqual(routes,[['quiz',{id:a.id}]])
+  assert.equal(a.deadline-a.createdAt,600000)
+  network.offline=false
+  await flush()
+  assert.deepEqual(writes.map(w=>w.id),[a.id])
+})
+
+test('Save & exit at the deadline cannot navigate away before the mock is graded',async t=>{
+  const {a,root,ui,routes,writes}=harness(t)
+  a.mode='mock'
+  a.deadline=Date.now()+60000
+  record('attempt',a)
+  await openAttempt(root,ui,{id:a.id})
+  t.mock.method(Date,'now',()=>a.deadline)
+  let prevented=false
+  await root.onclick({preventDefault(){prevented=true},target:{closest:()=>null}})
+  assert.equal(prevented,true)
+  assert.deepEqual(routes,[['result',{id:a.id}]])
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].value.score.skipped,1)
+})
+
+test('one finish control remains reachable before and on the last question, and review returns to results',async t=>{
+  const {a,root,ui,modal,routes,jump}=mapHarness(t)
+  record('attempt',a)
+  await openAttempt(root,ui,{id:a.id})
+  const finishes=()=>root.innerHTML.match(/data-q="finish"/g)?.length||0
+  assert.equal(finishes(),1)
+  assert.match(root.innerHTML,/data-q="finish">Finish</)
+  await jump(4)
+  assert.equal(finishes(),1)
+  assert.match(root.innerHTML,/data-q="finish"[^>]*>Submit /)
+  const submit=click(root,'finish')
+  modal.returnValue='ok'
+  modal.close()
+  await submit
+  assert.equal(routes[0][0],'result')
+  await openAttempt(root,ui,{id:a.id,index:3})
+  assert.equal(finishes(),0)
+  assert.match(root.innerHTML,/data-q="return"[^>]*>Results /)
+  await click(root,'return')
+  assert.equal(routes[1][0],'result')
+})
+
+test('new-session labels match the setup mode and review snippets respect words, whitespace and diagrams',async t=>{
+  const {a,questions,ui,routes}=mapHarness(t)
+  questions[0].prompt=[{text:'  Look \n at   '},{text:' this diagram. '}]
+  questions[1].prompt=[{images:['diagram']},{text:' \n '}]
+  questions[2].prompt=[{text:'What happens when '+'x'.repeat(120)}]
+  questions[3].prompt=[{text:'😀'.repeat(70)}]
+  a.score=score(questions,a.answers)
+  a.finishedAt=Date.now()
+  const fields={}
+  const review={querySelector(s){return fields[s]??={value:'',querySelector:()=>({}),querySelectorAll:()=>[{},{}]}}}
+  for(const [mode,label] of [['practice','New practice'],['mock','New mock exam']]){
+    record('attempt',{...a,mode})
+    await summary(review,ui,{id:a.id})
+    assert.ok(review.innerHTML.includes('id="retry">'+label+'</button>'))
+    fields['#retry'].onclick()
+    assert.equal(routes.at(-1)[0],mode)
+  }
+  const list=fields['.review-list'].innerHTML
+  assert.match(list,/>Look at this diagram\.</)
+  assert.match(list,/>Diagram question</)
+  assert.match(list,/>What happens when…</)
+  assert.ok(list.includes('😀'.repeat(63)+'…'))
+})
+
+test('a review round trip restores the filtered list and original question without writing an attempt',async t=>{
+  const {a,questions,root,ui,routes,writes}=mapHarness(t)
+  a.score=score(questions,a.answers)
+  a.finishedAt=Date.now()
+  record('attempt',a)
+  const fields={}
+  const review={querySelector(s){return fields[s]??={value:'',querySelector:()=>({}),querySelectorAll:()=>[{},{}]}}}
+  await summary(review,ui,{id:a.id})
+  fields['[aria-label="Review filter"]'].value='skipped'
+  fields['[aria-label="Review topic"]'].value='0'
+  fields['input[type=search]'].value='#3'
+  fields['input[type=search]'].oninput()
+  const expected=fields['.review-list'].innerHTML
+  assert.deepEqual([...expected.matchAll(/data-review="(\d+)"/g)].map(m=>m[1]),['2'])
+  review.onclick({target:{closest:()=>({dataset:{review:'2'},classList:{contains:s=>s==='result-answer'}})}})
+  await openAttempt(root,ui,routes[0][1])
+  assert.match(root.innerHTML,/Question 3 \/ 4/)
+  await click(root,'return')
+  for(const field of Object.values(fields))field.value=''
+  await summary(review,ui,routes[1][1])
+  assert.equal(fields['.review-list'].innerHTML,expected)
+  assert.equal(fields['[aria-label="Review filter"]'].value,'skipped')
+  assert.equal(fields['[aria-label="Review topic"]'].value,'0')
+  assert.equal(fields['input[type=search]'].value,'#3')
   assert.equal(writes.length,0)
 })
 
