@@ -47,7 +47,12 @@ function launcher(target) {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Open Prepdeck</title>
+<title>Prepdeck · Certification practice and mock exams</title>
+<meta name="description" content="Study for certification exams with focused practice, timed mock tests, answer explanations and personal progress tracking.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Prepdeck · Certification practice and mock exams">
+<meta property="og:description" content="Practice questions, take timed exams and review your progress with Prepdeck.">
+<meta property="og:image" content="${target}/icon-512.png">
 <link rel="icon" href="./mark.svg">
 <script src="./client-config.js?v=${encodeURIComponent(hash)}" integrity="sha256-${hash}"></script>
 <link rel="stylesheet" href="./style.css">
@@ -57,6 +62,7 @@ function launcher(target) {
     <div class="boot-brand">
       <img src="./mark.svg" width="72" height="72" alt="">
       <h1>Prepdeck</h1>
+      <p>Practice certification questions and take timed mock exams.</p>
       <div class="stack">
         <a class="btn primary" href="${target}/#owner" target="_top" rel="noreferrer">Open Prepdeck</a>
         <a class="btn" href="${target}/#student" target="_top" rel="noreferrer">Student sign-in</a>

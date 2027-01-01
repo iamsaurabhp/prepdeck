@@ -26,7 +26,15 @@ function copy(root, path) {
   writeFileSync(output, bytes, { flag: 'wx' });
   return bytes;
 }
-for (const name of publicAssets) copy(web, name);
+// Change the public cache namespace automatically, including when only a
+// nested JS import, font or Wasm file changes. No bank or user data is hashed.
+const revision = createHash('sha256');
+for (const name of publicAssets) revision.update(name).update(copy(web, name));
+const shell = join(site, 'index.html');
+const markup = readFileSync(shell, 'utf8');
+if (!markup.includes('<html lang="en">')) throw new Error('Missing app language marker.');
+writeFileSync(shell, markup.replace('<html lang="en">',
+  '<html lang="en" data-ui-version="' + revision.digest('hex').slice(0,24) + '">'));
 writeFileSync(join(site,'client-config.js'), "window.PREPDECK_API = '';\n");
 if (!existsSync(join(site, 'index.html'))) throw new Error('The web app is missing index.html.');
 const catalog = JSON.parse(copy(bank, 'catalog.json'));

@@ -31,7 +31,7 @@ const instance = createHash('sha256').update(JSON.stringify(preview ? [app, data
 const control = join(data, 'local-control.key');
 const log = join(data, 'server.log');
 const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; connect-src 'self'; media-src 'self'; font-src 'self'; worker-src 'self'; " +
+  "img-src 'self' data: blob:; connect-src 'self'; media-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 function preparePaths() {
