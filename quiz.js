@@ -1,0 +1,290 @@
+import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date} from './ui.js'
+import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
+import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
+
+let ticker, generation=0
+export function leaveQuiz(){clearInterval(ticker);generation++}
+const primary='primary', label=(id,t)=>`<span class="pill ${e(id)}">${e(t)}</span>`
+const countAnswered=a=>Object.values(a.answers).filter(x=>x.length).length
+function save(a) {
+  a.updatedAt=Math.max(Date.now(),(a.updatedAt||0)+1)
+  return put('attempt',a.id,a)
+}
+function finishAttempt(a,qs){
+  a.finishedAt=Math.min(Date.now(),a.deadline||Infinity)
+  a.score=score(qs,a.answers)
+  return save(a)
+}
+let checking=false
+export async function checkExpired(except) {
+  if(checking)return false
+  checking=true
+  let changed=false
+  try{
+    for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&a.deadline<=Date.now()){
+      try{
+        const qs=await loadAttempt(a)
+        if(value('attempt',a.id)!==a)continue
+        await finishAttempt(structuredClone(a),qs)
+        changed=true
+      }catch(err){toast('An expired exam could not sync. '+err.message)}
+    }
+  }finally{checking=false}
+  return changed
+}
+export async function setup(root,ui,mode,opts) {
+  const gen=generation
+  const cs=courses(),pref=value('settings','preferences')||{}
+  const course=cs.find(c=>c.id===(opts.courseId||pref.favorite))||cs[0]
+  if(!course){root.innerHTML='<div class="panel empty">Add a course in Course manager before starting.</div>';return}
+  const mock=mode==='mock',tests=course.tests.filter(t=>t.questionCount)
+  const active=tests.find(t=>t.id===opts.testId)||tests[0]
+  const custom=mock&&opts.testId==='mix'
+  const standard=mock&&!custom
+  const pool=standard?(active?await questions(active):[]):await coursePool(course)
+  if(gen!==generation)return
+  const review=reviewMap(attempts().filter(a=>a.courseId===course.id))
+  const filterTypes={
+    all:['All questions',()=>true],
+    missed:['Incorrect answers',q=>review.get(q.id)?.outcome==='wrong'],
+    due:['Due for review',q=>review.get(q.id)?.due<=Date.now()],
+    new:['Unanswered',q=>!review.has(q.id)],
+    saved:['Bookmarks',q=>!!value('bookmark',q.id)]
+  }
+  let busy=false
+  async function launch(qs,minutes,pass) {
+    if(busy||!qs.length||gen!==generation)return
+    busy=true
+    try{
+      // A draft carries the previous revision (zero for a new question).
+      // Resolve only the selected questions, at launch rather than at setup.
+      if(qs.some(q=>row('question',q.id)?.operation)){
+        try{await flush()}catch(err){throw new Error('Sync the edited questions before starting. '+err.message)}
+        if(gen!==generation)return
+      }
+      const selected=qs.map(q=>{
+        const r=row('question',q.id)
+        if(!r?.value&&!q.added&&!q.version&&!r?.operation)return q
+        if(r?.operation||!r?.version||!r.value||r.value.hidden||r.value.testId!==q.testId){
+          throw new Error('Questions changed. Sync and reopen this test before starting.')
+        }
+        return {...r.value,version:r.version}
+      })
+      const a=newAttempt({mode,courseId:course.id,examCode:course.examCode,testId:standard?active.id:null,
+        title:standard?active.title:custom?course.examCode+' · Custom mock ('+qs.length+')':course.examCode+' · '+qs.length+' practice question'+(qs.length===1?'':'s'),
+        minutes,pass,questions:selected})
+      await save(a)
+      if(gen===generation)await ui.go('quiz',{id:a.id})
+    }catch(err){if(gen===generation)toast(err.message);busy=false}
+  }
+  if(opts.quick&&pool.length){
+    await launch(shuffle(pool).slice(0,10),0,course.pass??75)
+    if(gen!==generation)return
+  }
+  const domains=[...new Set(pool.map(q=>q.domain))].sort()
+  const chosen=opts.filter||'all'
+  root.innerHTML=`<div class="builder"><form class="panel stack">
+    <div class="segmented"><button type="button" class="${!mock?'active':''}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" data-mode="mock">${icon('mock')} Mock exam</button></div>
+    <label class="field">Course<select name="course">${courseOptions(cs,course.id)}</select></label>
+    ${!pool.length?'<p>No questions available. Create questions in Course manager.</p>':mock?`
+    <label class="field">Test<select name="test">${tests.map(t=>`<option value="${e(t.id)}" ${!custom&&t.id===active.id?'selected':''}>${e(t.title)} · ${e(t.questionCount)} questions</option>`).join('')}<option value="mix" ${custom?'selected':''}>Custom mock · mix questions across tests</option></select></label>
+    ${custom?`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label><div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}">${title} (${pool.filter(filter).length})</option>`).join('')}</select></label><label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`:''}
+    <div class="grid2"><label class="field">Time limit in minutes<input name="minutes" type="number" required min="0" max="1440" value="${e(course.minutes??90)}"><small>Use 0 for an untimed exam.</small></label>
+    <label class="field">Target score (%)<input name="pass" type="number" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal study target</small></label></div>`:`
+    <label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label>
+    <div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title} (${pool.filter(filter).length})</option>`).join('')}</select></label>
+    <label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`}
+    ${pool.length?`<label class="checkbox"><input type="checkbox" name="randomize" ${standard?'':'checked'}> Shuffle questions</label>
+    <div class="toolbar"><small id="available"></small><button type="submit" class="btn primary">${mock?'Start mock exam':'Start practice'} ${icon('arrow')}</button></div>`:''}
+  </form>
+  <aside class="panel guide stack"><span class="stat-icon">${icon(mock?'clock':'spark')}</span><h2>${mock?'Exam mode':'Practice at your pace'}</h2>
+  ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>A timed exam keeps counting down when you leave. At expiry, your saved selections are graded.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
+  <small>${store.session.local?'Progress saves to this computer.':'Progress syncs with your account.'}</small></aside></div>`
+  const f=root.querySelector('form'),el=f.elements
+  root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>ui.go(b.dataset.mode,{courseId:course.id}))
+  el.course.onchange=()=>ui.go(mode,{courseId:el.course.value})
+  if(!pool.length)return
+  const available=()=>standard?pool:pool.filter(q=>(!el.topic.value||q.domain===el.topic.value)&&filterTypes[el.filter.value][1](q))
+  function update(){
+    const count=available().length
+    if(!standard){
+      el.size.max=Math.min(count||1,500)
+      el.size.value=Math.min(Number(el.size.value)||pref.size||10,Number(el.size.max))
+    }
+    f.querySelector('[type=submit]').disabled=!count
+    f.querySelector('#available').textContent=count?count+' questions available':'No matching questions. Change the filters.'
+  }
+  if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
+  if(!standard)el.topic.onchange=el.filter.onchange=update
+  update()
+  f.onsubmit=ev=>{
+    ev.preventDefault()
+    const group=available()
+    const sorted=el.randomize.checked?shuffle(group):group
+    launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75))
+  }
+}
+function blocks(list=[]) {
+  return list.map(b=>{
+    const tag=b.code?'pre':'p'
+    return (b.text?`<${tag}>${e(b.text)}</${tag}>`:'')+(b.images||[]).map(path=>`<button type="button" class="diagram" title="Enlarge diagram" data-diagram="${e(path)}"><img loading="lazy" ${imageSource(path)} alt="Study diagram">${icon('expand')}</button>`).join('')
+  }).join('')
+}
+const shortPrompt=q=>q.prompt.map(b=>b.text).join(' ').slice(0,128)||'Diagram question'
+export async function openAttempt(root,ui,opts) {
+  const gen=generation
+  let source=value('attempt',opts.id)
+  const a=structuredClone(source)
+  if(!a||a.id!==opts.id)throw new Error('This session is unavailable.')
+  const qs=await loadAttempt(a)
+  if(gen!==generation)return
+  if(value('attempt',a.id)!==source)return openAttempt(root,ui,opts)
+  if(!a.score&&a.deadline&&a.deadline<=Date.now()){
+    await finishAttempt(a,qs)
+    if(gen===generation)return ui.go('result',{id:a.id})
+    return
+  }
+  const readOnly=!!a.score
+  let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
+  let submitting=false
+  const isChecked=q=>readOnly||a.checked.includes(q.id)
+  function current(){
+    if(gen!==generation)return false
+    const latest=value('attempt',a.id)
+    if(latest===source)return true
+    // Acknowledging our own staged write replaces the object, not its contents.
+    if(JSON.stringify(latest)===JSON.stringify(source)){source=latest;return true}
+    close()
+    if(latest)ui.go('quiz',{id:a.id})
+    else ui.go('history')
+    toast('This session changed in another browser. Loaded the latest saved copy.')
+    return false
+  }
+  function persist(){
+    save(a).catch(err=>toast(err.message))
+    // put() stages synchronously, so rapid clicks never wait for the network.
+    source=value('attempt',a.id)
+  }
+  function move(id){
+    if(id<0||id>=qs.length)return
+    i=id
+    if(!readOnly){a.position=i;persist()}
+    render();window.scrollTo(0,0)
+  }
+  function render(){
+    const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
+    const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
+    const last=i===qs.length-1
+    const picked=k=>selected.includes(k)
+    const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
+    root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+(readOnly?'Results':'Save & exit'),'ghost small',a.id)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
+      <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer">${left}</b></span>`:''}
+      ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div></div>
+      <div class="quiz-grid"><div class="panel stack quiz-main">
+       <div class="toolbar"><div class="row"><span class="pill">Question ${e(i+1)} / ${qs.length}</span></div>
+       <div class="actions">${readOnly?'':`<button type="button" class="iconBtn ${marked?'selected':''}" data-q="flag" aria-label="Flag for review" title="Flag for this session" aria-pressed="${marked}">${icon('flag')}</button>`}
+       <button type="button" class="iconBtn ${saved?'selected':''}" data-q="bookmark" aria-label="Bookmark question" title="Bookmark question" aria-pressed="${saved}">${icon('bookmark')}</button></div></div>
+       <div class="prompt"><small>${e(q.domain)}</small>${blocks(q.prompt)}</div>
+       <div class="stack choices"><small>${q.key.length===1?'Select one answer':'Select '+e(q.key.length)+' answers'}${checked?'':' · '+e(selected.length)+' selected'}</small>
+       ${q.options.map(o=>{
+        const k=o.id,good=checked&&q.key.includes(k),bad=checked&&picked(k)&&!good
+        return `<div class="choice ${good?'right':bad?'wrong':picked(k)?'picked':''}"><button type="button" class="pick" data-pick="${e(k)}" aria-pressed="${picked(k)}" ${checked?'disabled':''}><span>${e(k)}</span><span class="sr-only">Option ${e(k)}: ${e(o.body.map(b=>b.text).join(' ').slice(0,70))}</span></button><div class="choice-body">${blocks(o.body)}</div><div class="mark">${good?icon('check'):bad?icon('close'):picked(k)?icon('check'):''}</div></div>`
+       }).join('')}</div>
+       <div class="toolbar"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
+       ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
+       <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>
+       ${checked?`<article class="feedback stack"><div class="row">${label(status,status==='correct'?'Correct':status==='wrong'?'Incorrect':'Skipped')}<b>Answer · ${e(q.key.join(', '))}</b></div><small>Your answer · ${e(selected.join(', ')||'None')}</small>
+       <h3>Explanation</h3><div class="explanation">${blocks(q.explanation)}${Object.entries(q.feedback||{}).map(([key,body])=>`<div class="option-notes"><b>Option ${e(key)}</b>${blocks(body)}</div>`).join('')}</div></article>`:''}
+      </div><aside class="panel navigator stack">
+       <div class="toolbar"><h3>Questions</h3><small>${countAnswered(a)}/${qs.length}</small></div><div class="bar"><i style="width:${pct(countAnswered(a),qs.length)}%"></i></div>
+       <div class="qnums">${qs.map((o,k)=>`<button type="button" data-num="${k}" title="Question ${k+1}" class="${i===k?'here ':''}${isChecked(o)?grade(o,a.answers[o.id]):a.answers[o.id]?.length?'answered':''} ${a.flagged.includes(o.id)?'flagged':''}">${k+1}</button>`).join('')}</div>
+       <small>${e(a.flagged.length)} flagged · ${qs.length-countAnswered(a)} unanswered</small></aside></div>`
+  }
+  async function finish(auto=false) {
+    if(submitting||readOnly)return
+    if(!auto&&!await confirm('Finish this session?',countAnswered(a)+' of '+qs.length+' questions answered. Your score and review will be saved.','Submit answers'))return
+    if(submitting||!current())return
+    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)auto=true
+    submitting=true;clearInterval(ticker)
+    if(auto){close();toast('Time is up. Your saved answers were graded.')}
+    try {await finishAttempt(a,qs)}catch(err){toast(err.message)}
+    if(gen===generation)await ui.go('result',{id:a.id})
+  }
+  root.onclick=async ev=>{
+    if(submitting||!current())return
+    const img=ev.target.closest('[data-diagram]')
+    if(img) {
+      const dialog=modal(`<div class="stack"><div class="toolbar"><b>Diagram</b><button type="button" class="btn small">Close</button></div><img class="zoomed" ${imageSource(img.dataset.diagram)} alt="Enlarged study diagram"></div>`)
+      dialog.querySelector('button').onclick=close;return
+    }
+    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)return finish(true)
+    const q=qs[i],b=ev.target.closest('button'),cmd=b?.dataset.q
+    if(b?.dataset.num!==undefined)return move(Number(b.dataset.num))
+    if(cmd==='next'||cmd==='prev')return move(i+(cmd==='next'?1:-1))
+    if(cmd==='finish')return finish()
+    if(cmd==='return')return ui.go('result',{id:a.id})
+    if(cmd==='bookmark') {
+      try{await put('bookmark',q.id,value('bookmark',q.id)?null:{attemptId:a.id,courseId:a.courseId,examCode:a.examCode,title:shortPrompt(q),domain:q.domain})
+        if(submitting||!current())return
+        render()
+        document.querySelector('#countSaved').textContent=all('bookmark').length||''
+      }catch(err){toast(err.message)}
+      return
+    }
+    if(readOnly)return
+    if(cmd==='flag'){
+      a.flagged=a.flagged.includes(q.id)?a.flagged.filter(x=>x!==q.id):a.flagged.concat(q.id)
+    }else if(isChecked(q))return
+    else if(cmd==='check'){
+      if(a.answers[q.id]?.length!==q.key.length)return
+      a.checked.push(q.id)
+    }else{
+      const pick=ev.target.closest('.choice')?.querySelector('.pick')?.dataset.pick
+      if(!pick)return
+      let selected=a.answers[q.id]||[]
+      if(selected.includes(pick))selected=selected.filter(x=>x!==pick)
+      else if(q.key.length===1)selected=[pick]
+      else if(selected.length<q.key.length)selected=[...selected,pick].sort()
+      else return toast('Deselect a choice before selecting another.')
+      a.answers[q.id]=selected
+    }
+    a.position=i;persist();render()
+    if(cmd==='check')root.querySelector('.feedback')?.scrollIntoView({block:'nearest',behavior:'smooth'})
+  }
+  render()
+  if(!readOnly&&a.deadline)ticker=setInterval(()=>{
+    const left=a.deadline-Date.now()
+    if(left<=0)return finish(true)
+    const span=root.querySelector('#timer')
+    if(span)span.textContent=clock(left)
+  },500)
+}
+export async function summary(root,ui,opts) {
+  const a=value('attempt',opts.id)
+  if(!a?.score)throw new Error('This session has not been submitted.')
+  const qs=await loadAttempt(a),s=a.score
+  const pc=pct(s.correct,s.total),met=s.correct*100>=s.total*a.pass
+  root.innerHTML=`<div class="panel stack">
+    <div class="toolbar"><div><small>${a.imported?'Imported review · Attempt '+e(a.originalAttempt):date(a.finishedAt,true)+' · '+clock(a.finishedAt-a.createdAt)+' elapsed'}</small>
+    <h2>${e(a.title)}</h2></div><div class="score-ring" style="--pc:${pc}%"><b>${pc}%</b></div></div>
+    <div class="stats">${[['Correct',s.correct],['Incorrect',s.wrong],['Skipped',s.skipped],['Target',a.pass==null?'—':a.pass+'%']].map(([t,v])=>`<div><small>${t}</small><strong>${e(v)}</strong></div>`).join('')}</div>
+    <div class="toolbar">${a.imported?label(a.originalPassed?'correct':'skipped',a.originalResult):label(met?'correct':'skipped',met?'Target reached':'Below practice target')}
+    <div class="actions"><button class="btn" id="retry">Practice again</button><button class="btn primary" data-review="0">Review answers ${icon('arrow')}</button></div></div>
+    </div><div class="panel stack"><div class="toolbar"><h2>Answer review</h2><select aria-label="Review filter"><option value="">All questions</option><option value="wrong">Incorrect</option><option value="skipped">Skipped</option><option value="correct">Correct</option><option value="flagged">Flagged</option></select></div><div class="review-list"></div></div>`
+  const draw=()=>{
+    const f=root.querySelector('select').value
+    root.querySelector('.review-list').innerHTML=qs.map((q,i)=>{
+      const status=s.outcomes[q.id]
+      if(f&&(f==='flagged'?!a.flagged.includes(q.id):status!==f))return ''
+      return `<button type="button" class="list-row review" data-review="${i}"><b>${e(i+1)}</b><span class="grow">${e(shortPrompt(q))}</span>${label(status,status==='wrong'?'Incorrect':status)}${icon('chevron')}</button>`
+    }).join('')||'<p class="muted">No questions match this filter.</p>'
+  }
+  draw()
+  root.querySelector('select').onchange=draw
+  root.querySelector('#retry').onclick=()=>ui.go(a.mode,{courseId:a.courseId,testId:a.testId||(a.mode==='mock'?'mix':null)})
+  root.onclick=ev=>{
+    const b=ev.target.closest('[data-review]')
+    if(b)ui.go('quiz',{id:a.id,index:Number(b.dataset.review)})
+  }
+}
+
