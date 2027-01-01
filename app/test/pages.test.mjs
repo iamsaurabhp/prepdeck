@@ -9,9 +9,9 @@ import { basename, dirname, join } from 'node:path'
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 
 const expected = [
-  'account.css', 'account.js', 'app.js', 'backup.js', 'bricolage-grotesque.woff2', 'client-config.js', 'data.js', 'dm-sans.woff2', 'engine.js', 'figtree.woff2', 'focus.css',
+  'account.css', 'account.js', 'app.js', 'backup.js', 'bricolage-grotesque.woff2', 'client-config.js', 'data.js', 'dm-sans.woff2', 'engine.js', 'figtree.woff2', 'focus.css', 'geist.woff2',
   'hero.svg', 'icon-192.png', 'icon-512.png', 'index.html', 'insights.css', 'insights.js', 'manage.js',
-  'manifest.webmanifest', 'mark.svg', 'prepdeck.js', 'prepdeck_bg.wasm',
+  'manifest.webmanifest', 'mark.svg', 'newsreader.woff2', 'prepdeck.js', 'prepdeck_bg.wasm',
   'quiz.js', 'results.css', 'students.css', 'students.js', 'style.css', 'transport.js', 'ui.js',
 ]
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])
