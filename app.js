@@ -99,8 +99,8 @@ const syncStatus=(err='')=>{
   if(locked)return
   const el=$('#sync')
   if(el&&el.dataset.action!=='login'){
-    el.innerHTML=`<i class="dot ${err?'bad':waiting()?'pending':''}"></i>${err?'Sync interrupted':waiting()?'Saving…':store.session?.local?'Saved on this PC':'Synced'}`
-    el.title=err||'Check for updates'
+    el.innerHTML=`<i class="dot ${err?'bad':waiting()?'pending':''}"></i>${err?'Sync interrupted':waiting()?'Saving…':store.session?.local?'Local':'Synced'}`
+    el.title=err||(store.session?.local?'Saved on this PC':'Check for updates')
   }
   if(err)toast(err)
 }
@@ -109,7 +109,7 @@ const prefs=()=>value('settings','preferences')||{}
 function applyTheme(){
   const data=document.documentElement.dataset, p=prefs()
   data.theme=p.theme==='dark'?'dark':'light'
-  data.font=p.font==='classic'?'classic':'modern'
+  data.font=['classic','expressive'].includes(p.font)?p.font:'modern'
   data.reading=p.reading==='large'?'large':'standard'
 }
 function updateBadges(){
@@ -119,16 +119,19 @@ function updateBadges(){
 }
 function setMenu(open){
   document.body.classList.toggle('open',open)
-  const button=$('.mobile [data-action=menu]')
-  button?.setAttribute('aria-controls','rail')
-  button?.setAttribute('aria-expanded',String(open))
+  for(const button of document.querySelectorAll('.mobile [data-action=menu],.study-dock [data-action=menu]')){
+    button.setAttribute('aria-controls','rail')
+    button.setAttribute('aria-expanded',String(open))
+  }
   if(open)($('#rail .nav-link[aria-current]')||$('#rail .nav-link'))?.focus({preventScroll:true})
 }
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&document.body.classList.contains('open')&&!$('dialog[open]')){
     event.preventDefault()
     setMenu(false)
-    $('.mobile [data-action=menu]')?.focus({preventScroll:true})
+    const more=$('.study-dock [data-action=menu]')
+    const trigger=more?.offsetWidth ? more : $('.mobile [data-action=menu]')
+    trigger?.focus({preventScroll:true})
   }
 })
 async function go(page,opts={},hold=false) {
@@ -226,7 +229,7 @@ function settings(root,admin=false){
   root.innerHTML=`<div class="panel stack"><h2>Preferences</h2>
     <form class="stack"><div class="grid2"><label class="field">Appearance<select name="theme"><option value="light">Light</option><option value="dark" ${p.theme==='dark'?'selected':''}>Dark</option></select></label>
     <label class="field">Default practice size<input type="number" name="size" min="1" max="500" value="${e(p.size||10)}" required></label></div>
-    <div class="grid2"><label class="field">Typography<select name="font"><option value="modern">Bricolage Grotesque &amp; Figtree</option><option value="classic" ${p.font==='classic'?'selected':''}>DM Sans</option></select></label>
+    <div class="grid2"><label class="field">Typography<select name="font"><option value="modern">Geist</option><option value="expressive" ${p.font==='expressive'?'selected':''}>Bricolage Grotesque &amp; Figtree</option><option value="classic" ${p.font==='classic'?'selected':''}>DM Sans</option></select></label>
     <label class="field">Question and answer text<select name="reading"><option value="standard">Standard</option><option value="large" ${p.reading==='large'?'selected':''}>Large</option></select></label></div>
     <label class="field">Preferred course<select name="favorite">${courseOptions(courses(),p.favorite)}</select></label>
     <div><button class="btn primary">Save preferences</button></div></form></div>
@@ -289,6 +292,11 @@ document.addEventListener('click',async ev=>{
   let restore
   try{
     if(student()&&['manage','students','backup','restore','drafts'].includes(a))return
+    if((a==='practice'||a==='mock')&&(view==='practice'||view==='mock')&&b.closest('.study-dock')){
+      if(a===view)return
+      const courseId=$('.builder select[name=course]')?.value
+      return go(a,courseId?{courseId}:{})
+    }
     if(nav.has(a))return go(a)
     if(a==='course'||a==='course-mock')return go(a==='course'?'practice':'mock',{courseId:id})
     if(a==='menu')setMenu(!document.body.classList.contains('open'))
