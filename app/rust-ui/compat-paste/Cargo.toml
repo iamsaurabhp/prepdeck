@@ -1,0 +1,12 @@
+[package]
+name = "paste"
+version = "1.0.15"
+edition = "2021"
+publish = false
+description = "Local macro compatibility layer for Leptos using pastey"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+pastey = "=0.2.4"
