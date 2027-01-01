@@ -1,54 +1,25 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://quiz-study.iamsaurabhp-work.workers.dev; manifest-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; script-src 'sha256-HPl+WFX2Vc0/HYWTbc/pDD6ymCBtLi/8VnQdUbZ1HFQ='; style-src 'self'; font-src 'self'; img-src 'self'">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#4b45d8">
-<title>Prepdeck · Study dashboard</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Prepdeck</title>
 <link rel="icon" href="./mark.svg">
-<link rel="manifest" href="./manifest.webmanifest">
-<link rel="preload" href="./figtree.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="./bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<script src="./client-config.js?v=HPl%2BWFX2Vc0%2FHYWTbc%2FpDD6ymCBtLi%2F8VnQdUbZ1HFQ%3D" integrity="sha256-HPl+WFX2Vc0/HYWTbc/pDD6ymCBtLi/8VnQdUbZ1HFQ="></script>
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./focus.css">
-<link rel="stylesheet" href="./account.css">
-<link rel="stylesheet" href="./students.css">
-<link rel="stylesheet" href="./insights.css">
-<link rel="stylesheet" href="./results.css">
-<script src="./client-config.js" defer></script>
-<link rel="modulepreload" href="./prepdeck.js">
-<link rel="modulepreload" href="./data.js">
-<link rel="modulepreload" href="./transport.js">
-<link rel="modulepreload" href="./account.js">
-<link rel="modulepreload" href="./quiz.js">
-<script type="module" src="./app.js"></script>
 </head>
 <body>
-<div id="root">
   <div class="boot">
     <div class="boot-brand">
-      <svg viewBox="0 0 80 80" width="80" height="80" aria-hidden="true">
-        <defs>
-          <linearGradient id="boot-tile" x2=".85" y2="1">
-            <stop stop-color="#7969fb"/><stop offset="1" stop-color="#4032ce"/>
-          </linearGradient>
-        </defs>
-        <rect width="80" height="80" rx="23" fill="url(#boot-tile)"/>
-        <g class="boot-deck">
-          <path fill="#b9b3ff" d="M15 47 40 59 65 47V55L40 68 15 55Z"/>
-          <path fill="#96f1de" d="M15 33 40 45 65 33V41L40 54 15 41Z"/>
-          <path fill="white" d="M13 26 40 13 67 26 40 40Z"/>
-        </g>
-      </svg>
+      <img src="./mark.svg" width="72" height="72" alt="">
       <h1>Prepdeck</h1>
-      <div class="boot-track" aria-hidden="true"></div>
-      <p id="boot-status" role="status">Starting your workspace…</p>
-      <p class="boot-help">Taking longer than usual? <a href="">Try again</a></p>
-      <noscript>Enable JavaScript to open Prepdeck.</noscript>
+      <div class="stack">
+        <a class="btn primary" href="https://quiz-study.iamsaurabhp-work.workers.dev/#owner" target="_top" rel="noreferrer">Open Prepdeck</a>
+        <a class="btn" href="https://quiz-study.iamsaurabhp-work.workers.dev/#student" target="_top" rel="noreferrer">Student sign-in</a>
+      </div>
     </div>
   </div>
-</div>
-<dialog id="modal"></dialog><div id="toast" role="status" aria-live="polite"></div>
-</body></html>
+</body>
+</html>

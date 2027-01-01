@@ -214,7 +214,8 @@ export async function loginScreen(root, configured, error) {
     }
   }
   for (const button of buttons) button.onclick = () => select(button.dataset.mode)
-  await select(location.hash === '#student' || (!pages && !error) ? 'student' : 'admin')
+  const ownerRoute = ['#owner','#students'].includes(location.hash)
+  await select(location.hash === '#student' || (!ownerRoute && !pages && !error) ? 'student' : 'admin')
 }
 
 const save = body => json('/api/admin', { method:'PUT', headers:{ 'Content-Type':'application/json' },
