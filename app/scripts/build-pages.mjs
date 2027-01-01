@@ -1,6 +1,7 @@
 // Build only the public UI. Neither the private Worker dist nor the question
 // bank is a source for this output. All project-relative asset URLs stay intact.
 import { parseArgs } from 'node:util';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { pages, publicAssets, regular, web } from './assets.mjs';
@@ -21,6 +22,53 @@ if (Boolean(values.demo) === (values.api !== undefined)) {
   throw new Error('Supply --api with the HTTPS origin of your private Worker, or --demo for local preview.');
 }
 const origin = values.demo ? '' : apiOrigin(values.api);
+// Pages projects on the same hostname share an origin. Never handle a
+// password, OAuth ticket, invitation, or progress data on the public site.
+function launcher(target) {
+  const script = `(() => {
+  if (window.top !== window) return
+  const target = ${JSON.stringify(target)}
+  const directory = new URL('.', location.href).href
+  try {
+    const prefix = 'prepdeck:auth:' + target + ':' + directory + ':'
+    sessionStorage.removeItem(prefix + 'token')
+    sessionStorage.removeItem(prefix + 'verifier')
+  } catch {}
+  const route = ['#student','#students','#admin','#owner'].includes(location.hash) ? location.hash : '#owner'
+  location.replace(target + '/' + route)
+})()
+`;
+  const hash = createHash('sha256').update(script).digest('base64');
+  const policy = `default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; script-src 'sha256-${hash}'; style-src 'self'; font-src 'self'; img-src 'self'`;
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Prepdeck</title>
+<link rel="icon" href="./mark.svg">
+<script src="./client-config.js?v=${encodeURIComponent(hash)}" integrity="sha256-${hash}"></script>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="boot">
+    <div class="boot-brand">
+      <img src="./mark.svg" width="72" height="72" alt="">
+      <h1>Prepdeck</h1>
+      <div class="stack">
+        <a class="btn primary" href="${target}/#owner" target="_top" rel="noreferrer">Open Prepdeck</a>
+        <a class="btn" href="${target}/#student" target="_top" rel="noreferrer">Student sign-in</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+`;
+  return {html, script};
+}
+const entry = origin ? launcher(origin) : null;
 const scratch = dirname(pages);
 mkdirSync(scratch, { recursive: true });
 if (!lstatSync(scratch).isDirectory() || !lstatSync(web).isDirectory()) {
@@ -35,13 +83,15 @@ const previous = join(stage, 'previous');
 mkdirSync(next);
 for (const name of publicAssets) {
   let bytes = readFileSync(regular(web, name));
-  if (name === 'index.html') {
+  if (name === 'index.html' && entry) {
+    bytes = Buffer.from(entry.html);
+  } else if (name === 'index.html') {
     // GitHub Pages has no per-site header controls. Place CSP before any resource.
     const html = bytes.toString('utf8');
     if (!html.includes('<head>')) throw new Error('Missing document head.');
     const policy = ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'",
       "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:", "font-src 'self'",
-      "connect-src 'self'" + (origin ? ' ' + origin : ''), "manifest-src 'self'",
+      "connect-src 'self'", "manifest-src 'self'",
       "base-uri 'none'", "form-action 'self'", "object-src 'none'"].join('; ');
     bytes = Buffer.from(html.replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="' + policy + '">'));
   }
@@ -49,7 +99,7 @@ for (const name of publicAssets) {
   writeFileSync(join(next, name), bytes, { flag: 'wx' });
 }
 // Do not copy local configuration or any environment variables.
-writeFileSync(join(next, 'client-config.js'), "window.PREPDECK_API = '" + origin + "';\n", { flag: 'wx' });
+writeFileSync(join(next, 'client-config.js'), entry?.script ?? "window.PREPDECK_API = '';\n", { flag: 'wx' });
 
 const old = lstatSync(pages, { throwIfNoEntry: false });
 if (old) {

@@ -45,7 +45,21 @@ function collectImages(value, testId, questionId) {
   }
   for (const part of Object.values(value)) collectImages(part, testId, questionId);
 }
-for (const course of catalog.courses) for (const test of course.tests) {
+// Only the Worker may read these grading keys. Keep one compact asset per
+// course so a mixed mock does not require downloading every solution file.
+const grading = join(site, 'bank', 'grading');
+mkdirSync(grading);
+for (const course of catalog.courses) {
+  if (!/^[a-z0-9-]+$/.test(course.id)) throw new Error('Invalid course ID.');
+  const keys = Object.create(null);
+  for (const test of course.tests) {
+    indexTest(course, test, keys);
+    count++;
+  }
+  writeFileSync(join(grading, course.id + '.json'), JSON.stringify({ courseId: course.id, questions: keys }), { flag: 'wx' });
+}
+function indexTest(course, test, keys) {
+  const pending = new Map();
   for (const key of ['questions', 'solutions']) {
     const path = test[key + 'File'];
     if (typeof path !== 'string' || !path.startsWith(key + '/' + course.id + '/')) throw new Error('Invalid test path.');
@@ -55,9 +69,24 @@ for (const course of catalog.courses) for (const test of course.tests) {
       const questionId = key === 'questions' ? item.id : item.questionId;
       if (!questionId) throw new Error('Missing question ID in ' + path);
       collectImages(item, test.id, questionId);
+      if (key === 'questions') {
+        if (pending.has(questionId) || Object.hasOwn(keys, questionId)) throw new Error('Duplicate question ID in ' + path);
+        pending.set(questionId,item);
+      } else {
+        const q = pending.get(questionId);
+        if (!q) throw new Error('Unexpected solution in ' + path);
+        const options = q.options.map(o => o.id);
+        const correct = item.correctOptionIds;
+        if (new Set(options).size !== options.length || !Array.isArray(correct) || !correct.length ||
+            new Set(correct).size !== correct.length || correct.some(id => !options.includes(id))) {
+          throw new Error('Invalid grading key in ' + path);
+        }
+        keys[questionId] = [test.id, q.domain || 'Uncategorized', correct, options];
+        pending.delete(questionId);
+      }
     }
   }
-  count++;
+  if (pending.size) throw new Error('Missing solutions in ' + test.id);
 }
 if (count !== catalog.counts.tests || images.size !== catalog.counts.images) throw new Error('Incomplete bank.');
 const shards = new Map();
