@@ -17,11 +17,38 @@
 <link rel="stylesheet" href="./students.css">
 <link rel="stylesheet" href="./insights.css">
 <link rel="stylesheet" href="./results.css">
-<script src="./client-config.js"></script>
+<script src="./client-config.js" defer></script>
 <link rel="modulepreload" href="./prepdeck.js">
+<link rel="modulepreload" href="./data.js">
+<link rel="modulepreload" href="./transport.js">
+<link rel="modulepreload" href="./account.js">
+<link rel="modulepreload" href="./quiz.js">
 <script type="module" src="./app.js"></script>
 </head>
 <body>
-<div id="root"><div class="loading"><img src="./mark.svg" width="44" alt=""><p>Opening Prepdeck…</p></div></div>
+<div id="root">
+  <div class="boot">
+    <div class="boot-brand">
+      <svg viewBox="0 0 80 80" width="80" height="80" aria-hidden="true">
+        <defs>
+          <linearGradient id="boot-tile" x2=".85" y2="1">
+            <stop stop-color="#7969fb"/><stop offset="1" stop-color="#4032ce"/>
+          </linearGradient>
+        </defs>
+        <rect width="80" height="80" rx="23" fill="url(#boot-tile)"/>
+        <g class="boot-deck">
+          <path fill="#b9b3ff" d="M15 47 40 59 65 47V55L40 68 15 55Z"/>
+          <path fill="#96f1de" d="M15 33 40 45 65 33V41L40 54 15 41Z"/>
+          <path fill="white" d="M13 26 40 13 67 26 40 40Z"/>
+        </g>
+      </svg>
+      <h1>Prepdeck</h1>
+      <div class="boot-track" aria-hidden="true"></div>
+      <p id="boot-status" role="status">Starting your workspace…</p>
+      <p class="boot-help">Taking longer than usual? <a href="">Try again</a></p>
+      <noscript>Enable JavaScript to open Prepdeck.</noscript>
+    </div>
+  </div>
+</div>
 <dialog id="modal"></dialog><div id="toast" role="status" aria-live="polite"></div>
 </body></html>
