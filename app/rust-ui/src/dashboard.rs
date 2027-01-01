@@ -67,8 +67,77 @@ fn track(c: &Course) -> &'static str {
     else { "Other" }
 }
 
-fn card(c: Course) -> impl IntoView {
-    let (class, word) = match track(&c) {
+// The library is immutable until the next dashboard snapshot. Classify each
+// course once, and keep sorting independent from the live text search.
+struct IndexedCourse {
+    course: Course,
+    group: &'static str,
+    search: String,
+}
+
+impl IndexedCourse {
+    fn new(course: Course) -> Self {
+        let group = track(&course);
+        let search = format!("{} {} {}", course.title, course.code, course.instructor).to_lowercase();
+        Self { course, group, search }
+    }
+}
+
+fn ordered_ids(index: &[IndexedCourse], order: &str) -> Vec<usize> {
+    let mut ids: Vec<_> = (0..index.len()).collect();
+    match order {
+        "started" => ids.retain(|&i| index[i].course.last > 0),
+        "new" => ids.retain(|&i| index[i].course.last == 0),
+        _ => {}
+    }
+    // Stable sorts retain the catalog order for duplicate names and dates.
+    match order {
+        "name" => ids.sort_by_cached_key(|&i| index[i].course.title.to_lowercase()),
+        "recent" | "started" => ids.sort_by_key(|&i| Reverse(index[i].course.last)),
+        _ => {}
+    }
+    ids
+}
+
+fn matching_ids(index: &[IndexedCourse], ids: &[usize], group: &str, query: &str) -> Vec<usize> {
+    let words: Vec<_> = query.split_whitespace().collect();
+    if group == "All" && words.is_empty() {
+        return ids.to_vec();
+    }
+    ids.iter().copied().filter(|&i| {
+        let entry = &index[i];
+        (group == "All" || entry.group == group)
+            && words.iter().all(|&word| entry.search.contains(word))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searching_preserves_original_ids_and_stable_sort_order() {
+        let row = |code: &str, title: &str, last| IndexedCourse::new(Course {
+            id: code.into(), code: code.into(), title: title.into(), instructor: "Ana Gómez".into(),
+            count: 1, tests: 1, seen: 0, last, latest: None,
+        });
+        let rows = [
+            row("SAA-C03", "Systems", 10), row("CKA", "Admin", 0),
+            row("SAP-C02", "SYSTEMS", 20), row("DVA-C02", "Applications", 20),
+        ];
+        assert_eq!(ordered_ids(&rows, "name"), [1, 3, 0, 2]);
+        assert_eq!(ordered_ids(&rows, "started"), [2, 3, 0]);
+        assert_eq!(ordered_ids(&rows, "new"), [1]);
+        let recent = ordered_ids(&rows, "recent");
+        assert_eq!(matching_ids(&rows, &recent, "All", ""), [2, 3, 0, 1]);
+        assert_eq!(matching_ids(&rows, &recent, "AWS", "gómez  sa system"), [2, 0]);
+        assert!(matching_ids(&rows, &recent, "Kubernetes", "system").is_empty());
+    }
+}
+
+fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
+    let c = &entry.course;
+    let (class, word) = match entry.group {
         "Google Cloud" => ("gcloud","GCP"),
         "Kubernetes" => ("kube","K8s"),
         "Claude" => ("claude","✳"),
@@ -85,7 +154,7 @@ fn card(c: Course) -> impl IntoView {
     let byline = if c.instructor.is_empty() {
         "Course collection".to_owned()
     } else {
-        c.instructor
+        c.instructor.clone()
     };
     let pc = percent(c.seen.into(), c.count.into());
     let (label, width) = if c.seen > 0 && pc == 0 {
@@ -99,7 +168,7 @@ fn card(c: Course) -> impl IntoView {
         <article class="course-line">
           <span class=format!("book-cover {class}") aria-hidden="true"><span>{word}{word.is_empty().then(||icon("book"))}</span></span>
           <div class="course-title">
-            <div class="course-key">{c.code}{state.map(|s|view!{<span>{s}</span>})}</div>
+            <div class="course-key">{c.code.clone()}{state.map(|s|view!{<span>{s}</span>})}</div>
             <h3><button type="button" class="course-name" data-id=c.id.clone() data-action="course">{title}</button></h3>
             <div class="byline">{byline}</div>
           </div>
@@ -112,7 +181,7 @@ fn card(c: Course) -> impl IntoView {
           })}
           <div class="course-actions">
             <button type="button" data-id=c.id.clone() data-action="course" disabled=c.count==0>{icon("target")}"Practice"</button>
-            <button type="button" data-id=c.id data-action="course-mock" disabled=c.count==0>{icon("mock")}"Mock exam"</button>
+            <button type="button" data-id=c.id.clone() data-action="course-mock" disabled=c.count==0>{icon("mock")}"Mock exam"</button>
           </div>
         </article>
     }
@@ -251,9 +320,10 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
     } else {
         12
     };
+    let index: Vec<_> = data.courses.into_iter().map(IndexedCourse::new).collect();
     let tracks = ["All","AWS","Google Cloud","Kubernetes","Claude","Other"];
     let tabs = tracks.into_iter().filter_map(|group| {
-        let n = if group=="All" { count } else { data.courses.iter().filter(|c|track(c)==group).count() };
+        let n = if group=="All" { count } else { index.iter().filter(|c|c.group==group).count() };
         let short = match group { "Google Cloud" => "GCP", "Kubernetes" => "K8s", _ => group };
         (n>0).then(||view! {
           <button type="button" title=group aria-label=format!("{group} ({n})") aria-pressed=move||if category.get()==group {"true"} else {"false"} on:click=move|_|{page.set(0);category.set(group)}>
@@ -261,42 +331,26 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
           </button>
         })
     }).collect_view();
-    let index: Vec<_> = data
-        .courses
-        .into_iter()
-        .map(|c| {
-            let key = format!("{} {} {}", c.title, c.code, c.instructor).to_lowercase();
-            (key, c)
-        })
-        .collect();
     let index = StoredValue::new(index);
-    let filtered = Memo::new(move |_| index.with_value(|index| {
-        let term = query.get();
+    let ordered = Memo::new(move |_| index.with_value(|rows| {
+        order.with(|sort| ordered_ids(rows, sort))
+    }));
+    let filtered = Memo::new(move |_| index.with_value(|rows| {
         let tab = category.get();
-        let mut matches: Vec<_> = index
-            .iter().enumerate()
-            .filter(|(_, (key, c))| (tab=="All" || track(c)==tab) && term.split_whitespace().all(|word|key.contains(word)))
-            .map(|(i, (_, c))| (i,c))
-            .collect();
-        match order.get().as_str() {
-            "name" => matches.sort_by_cached_key(|(_,c)| c.title.to_lowercase()),
-            "recent" => matches.sort_by_key(|(_,c)| Reverse(c.last)),
-            "new" => matches.retain(|(_,c)|c.last==0),
-            "started" => {matches.retain(|(_,c)|c.last>0); matches.sort_by_key(|(_,c)| Reverse(c.last));},
-            _ => {}
-        }
-        matches.into_iter().map(|(i,_)|i).collect::<Vec<_>>()
+        ordered.with(|ids| query.with(|term| matching_ids(rows, ids, tab, term)))
     }));
     let pages = Memo::new(move |_| filtered.with(|ids| ids.len().div_ceil(size)));
-    let cards = move || filtered.with(|matches| {
-        if matches.is_empty() {
+    // Changes to other pages should not rebuild the visible cards.
+    let visible = Memo::new(move |_| filtered.with(|ids| {
+        let start = (page.get() * size).min(ids.len());
+        ids[start..(start + size).min(ids.len())].to_vec()
+    }));
+    let cards = move || visible.with(|ids| {
+        if ids.is_empty() {
             return view! {<p class="muted">"No matches. Change the filters or try an exam code or instructor name."</p>}
                 .into_any();
         }
-        matches.iter().skip(page.get() * size).take(size)
-            .map(|i|card(index.with_value(|items|items[*i].1.clone())))
-            .collect_view()
-            .into_any()
+        index.with_value(|rows| ids.iter().map(|&i| card(&rows[i])).collect_view().into_any())
     });
     view!{
         <div class="library-layout">
