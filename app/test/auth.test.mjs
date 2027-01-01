@@ -144,6 +144,21 @@ test('OAuth state is browser-bound and expires, and invalid callbacks never cont
   assert.equal(mock.mock.callCount(), 0)
 })
 
+test('only public interface assets are eligible for PWA reuse', async t => {
+  const env=setup(t)
+  for(const path of ['/quiz.js','/style.css','/prepdeck_bg.wasm','/geist.woff2']){
+    const res=await issue(env,path)
+    assert.equal(res.headers.get('X-Prepdeck-Asset'),'public')
+    assert.equal(res.headers.get('Cache-Control'),'private, no-cache')
+  }
+  for(const path of ['/','/index.html','/sw.js','/client-config.js','/api/session','/bank/catalog.json']){
+    const res=await issue(env,path)
+    assert.equal(res.headers.has('X-Prepdeck-Asset'),false)
+    assert.match(res.headers.get('X-Robots-Tag'),/noindex/)
+    assert.match(res.headers.get('Cache-Control'),/no-store/)
+  }
+})
+
 test('owner ID controls access even if the provider returns an identical login', async t => {
   const env = setup(t)
   for (const [profile, reason] of [[{ ...owner, id: owner.id + 1 }, 'owner'], [null, 'provider']]) {

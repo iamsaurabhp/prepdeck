@@ -51,6 +51,87 @@ function harness(t){
   return {a,q,root,ui,routes,network,toast,modal,writes,form}
 }
 
+function mapHarness(t){
+  const h=harness(t),{a,q,root}=h
+  const questions=[q,...['second','third','fourth'].map(id=>({...q,id}))]
+  for(const item of questions.slice(1)){
+    record('question',item)
+    a.ids.push(item.id)
+    a.revisions[item.id]=1
+  }
+  const press=dataset=>{
+    const button={dataset,closest:s=>s==='[data-map]'?root:null}
+    return root.onclick({target:{closest:s=>s==='button'?button:null}})
+  }
+  const numbers=()=>Array.from(root.innerHTML.matchAll(/data-num="(\d+)"/g),m=>Number(m[1])+1)
+  const filter=async (mapFilter,expected)=>{
+    await press({mapFilter})
+    assert.match(root.innerHTML,new RegExp(`data-map-filter="${mapFilter}"[^>]*aria-pressed="true"[^>]*>[^<]*<span>${expected.length}</span>`))
+    assert.deepEqual(numbers(),expected)
+  }
+  return {...h,questions,filter,numbers,jump:n=>press({num:String(n-1)})}
+}
+
+test('question filters distinguish skipped and unseen questions and preserve overlapping flags after resume',async t=>{
+  const {a,root,ui,writes,filter,jump,numbers}=mapHarness(t)
+  record('attempt',a)
+  await openAttempt(root,ui,{id:a.id})
+  await click(root,null,'A')
+  await click(root,'next')
+  await click(root,'flag')
+  await jump(4)
+  await click(root,null,'B')
+  await click(root,'flag')
+  await flush()
+  assert.deepEqual(value('attempt',a.id).answers,{q:['A'],second:[],fourth:['B']})
+  leaveQuiz()
+  await openAttempt(root,ui,{id:a.id})
+  const saved=writes.length
+  await filter('flagged',[2,4])
+  await filter('unanswered',[2,3])
+  await filter('all',[1,2,3,4])
+  await filter('skipped',[2])
+  await flush()
+  assert.equal(writes.length,saved)
+  await jump(2)
+  await click(root,null,'A')
+  assert.deepEqual(numbers(),[])
+  assert.deepEqual(value('attempt',a.id).answers.second,['A'])
+  await filter('flagged',[2,4])
+  await filter('unanswered',[3])
+})
+
+test('a mock skips only questions left blank until submission, then includes every blank in review',async t=>{
+  const {a,questions,root,ui,writes,filter,jump}=mapHarness(t)
+  a.mode='mock'
+  a.answers={q:['A']}
+  a.flagged=['q','fourth']
+  record('attempt',a)
+  await openAttempt(root,ui,{id:a.id})
+  await jump(3)
+  await flush()
+  const afterJump=writes.length
+  await jump(3)
+  await flush()
+  assert.equal(writes.length,afterJump)
+  assert.deepEqual(value('attempt',a.id).answers,{q:['A']})
+  await click(root,'next')
+  await filter('skipped',[3])
+  await flush()
+  const saved=writes.length,{value:latest,version}=writes.at(-1)
+  leaveQuiz()
+  record('attempt',{...latest,score:score(questions,latest.answers),finishedAt:Date.now()},version+1)
+  await openAttempt(root,ui,{id:a.id})
+  await filter('skipped',[2,3,4])
+  await filter('flagged',[1,4])
+  await jump(1)
+  assert.match(root.innerHTML,/Question 1 \/ 4/)
+  await jump(4)
+  assert.match(root.innerHTML,/Question 4 \/ 4/)
+  await flush()
+  assert.equal(writes.length,saved)
+})
+
 test('a refresh during load cannot re-grade an expired session already submitted elsewhere',async t=>{
   const {a,q,root,ui,writes}=harness(t)
   a.deadline=Date.now()-1000

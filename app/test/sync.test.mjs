@@ -123,3 +123,67 @@ test('a rejected offline course edit remains available as a draft after reopenin
   assert.equal(other.conflictDrafts()[0].value.title,'Second')
   assert.equal(other.waiting(),false)
 })
+
+const bankTest=i=>({id:'t'+i,questionsFile:'q/'+i+'.json',solutionsFile:'s/'+i+'.json'})
+function mockTests(t,barrier){
+  const requests=new Map()
+  t.mock.method(globalThis,'fetch',async path=>{
+    const [,kind,id]=/^\/bank\/([qs])\/(\d+)\.json$/.exec(path)
+    requests.set(path,(requests.get(path)||0)+1)
+    if(id==='0'&&barrier)await barrier
+    return Response.json(kind==='q'?{questions:[{id}]}:{solutions:[{questionId:id,correctOptionIds:['A']}]})
+  })
+  return requests
+}
+
+test('question sources and solved tests evict the least recently used completed downloads',async t=>{
+  const {store,questions,courseIndex}=await import('../web/data.js?lru')
+  const requests=mockTests(t)
+  for(let i=0;i<12;i++)await questions(bankTest(i))
+  await questions(bankTest(0))
+  await courseIndex({tests:[bankTest(1)]})
+  await questions(bankTest(12))
+  assert.equal(store.loading.size,12)
+  assert.equal(store.tests.size,12)
+  assert.ok(store.loading.has('t0')&&!store.loading.has('t1'))
+  assert.ok(store.tests.has('q/1.json')&&!store.tests.has('q/0.json'))
+  assert.equal((await questions(bankTest(1)))[0].id,'1')
+  assert.equal(requests.get('/bank/q/1.json'),1)
+  assert.equal(requests.get('/bank/s/1.json'),2)
+  await courseIndex({tests:[bankTest(0)]})
+  assert.equal(requests.get('/bank/q/0.json'),2)
+  assert.equal(requests.get('/bank/s/0.json'),1)
+})
+
+test('slow downloads stay shared across cache pressure, then cannot restore private data after logout',async t=>{
+  const {store,questions,courseIndex,closeStudy}=await import('../web/data.js?slow')
+  const gate=Promise.withResolvers()
+  const requests=mockTests(t,gate.promise)
+  const first=questions(bankTest(0))
+  await Promise.all(Array.from({length:14},(_,i)=>questions(bankTest(i+1))))
+  const waiting=[first,questions(bankTest(0)),courseIndex({tests:[bankTest(0)]})]
+  assert.equal(requests.get('/bank/q/0.json'),1)
+  assert.equal(requests.get('/bank/s/0.json'),1)
+  await closeStudy()
+  gate.resolve()
+  await Promise.all(waiting.map(p=>assert.rejects(p,/session has ended/)))
+  assert.equal(store.tests.size+store.loading.size,0)
+})
+
+test('catalog counts apply question edits once per test and reflect subsequent changes',async()=>{
+  const {store,courses}=await import('../web/data.js?counts')
+  store.catalog={courses:[{id:'main',tests:[{...bankTest(1),questionCount:3},{...bankTest(2),questionCount:2,hidden:true}]}]}
+  const set=(kind,id,value)=>store.rows.set(kind+'/'+id,{kind,id,value})
+  set('test','custom',{id:'custom',courseId:'main',questionCount:42})
+  set('question','removed',{testId:'t1',hidden:true})
+  set('question','renamed',{testId:'t1'})
+  set('question','hidden-new',{testId:'t1',added:true,hidden:true})
+  set('question','new',{testId:'t2',added:true})
+  set('question','custom-new',{testId:'custom',added:true})
+  const counts=archived=>courses(archived)[0].tests.map(t=>t.questionCount)
+  assert.deepEqual(counts(false),[2,1])
+  assert.deepEqual(counts(true),[2,3,1])
+  set('question','removed',null)
+  set('question','custom-new',{testId:'custom',added:true,hidden:true})
+  assert.deepEqual(counts(true),[3,3,0])
+})
