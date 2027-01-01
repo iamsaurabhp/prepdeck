@@ -166,9 +166,10 @@ export async function loginScreen(root, configured, error) {
     finally { restore() }
   }
   if (setup) return
-  let selected
+  let selected, selection = 0
   async function select(mode) {
     if (mode === selected) return
+    const request = ++selection
     if (selected) feedback(root, '')
     selected = mode
     for (const button of buttons) {
@@ -196,7 +197,7 @@ export async function loginScreen(root, configured, error) {
     help.innerHTML = inlineLoading('Checking sign-in options…')
     try {
       const { salt } = await json('/api/admin')
-      if (selected !== mode) return
+      if (request !== selection) return
       if (!salt) {
         help.innerHTML = 'To add a username and password, open <b>Settings → Admin sign-in</b> after signing in.'
         return
@@ -205,7 +206,7 @@ export async function loginScreen(root, configured, error) {
       owner.classList.remove('primary')
       help.textContent = 'Forgot your password? Use GitHub to sign in, then reset it in Settings.'
     } catch {
-      if (selected === mode) help.textContent = 'Password sign-in is temporarily unavailable. You can still use GitHub.'
+      if (request === selection) help.textContent = 'Password sign-in is temporarily unavailable. You can still use GitHub.'
     }
   }
   for (const button of buttons) button.onclick = () => select(button.dataset.mode)
@@ -227,7 +228,7 @@ export async function adminPanel(panel, scroll = false, success = '') {
       <p role="status" class="account-status"></p>
       ${canManage ? `<div class="actions"><button class="btn" id="edit-admin" aria-expanded="false">${label}</button>
         ${username ? '<button class="btn ghost" id="disable-admin">Disable password</button>' : ''}</div>
-        <form class="stack" method="post" hidden>${userField(username || 'admin', true)}
+        <form class="stack" method="post" id="admin-editor" hidden>${userField(username || 'admin', true)}
         <div class="grid2">${passwordField('New password', 'password', true)}${passwordField('Confirm password', 'repeat', true)}</div>
         <small>Use at least 15 characters. Choose a password you don’t use elsewhere. Saving signs out other password sessions.</small>
         <div class="actions"><button class="btn primary" type="submit">Save password</button>
@@ -247,14 +248,26 @@ export async function adminPanel(panel, scroll = false, success = '') {
     }
     const form = panel.querySelector('form')
     const edit = panel.querySelector('#edit-admin')
+    edit.setAttribute('aria-controls', 'admin-editor')
     toggles(panel)
     edit.onclick = () => {
+      edit.setAttribute('aria-expanded','true')
       edit.parentElement.hidden = true
       form.hidden = false
       feedback(panel, '')
       form.elements.username.focus()
     }
-    panel.querySelector('#cancel-admin').onclick = () => adminPanel(panel)
+    panel.querySelector('#cancel-admin').onclick = () => {
+      form.reset()
+      for (const toggle of form.querySelectorAll('.pass-toggle')) {
+        if (toggle.previousElementSibling.type === 'text') toggle.click()
+      }
+      form.hidden = true
+      edit.parentElement.hidden = false
+      edit.setAttribute('aria-expanded','false')
+      feedback(panel,'')
+      edit.focus()
+    }
     const disable = panel.querySelector('#disable-admin')
     if (disable) disable.onclick = async () => {
       if (!await confirm('Disable password sign-in?', 'Password sessions will end. You can still sign in with GitHub.', 'Disable')) return

@@ -13,7 +13,7 @@ const button = (cmd, title, cls = 'small') =>
 const actions = title => `<p role="alert"></p><div class="actions end">${button('cancel', 'Cancel', '')}
   <button type="submit" class="btn primary">${title}</button></div>`
 
-function row(s, index) {
+function row(s, index, available) {
   const expired = !s.inviteExpiresAt || s.inviteExpiresAt <= Date.now()
   const status = !s.active ? 'Suspended' : s.enrolled ? 'Active' : expired ? 'Needs invite' : 'Invited'
   const activity = s.lastActive ? 'Last active ' + date(s.lastActive) : 'No activity yet'
@@ -28,7 +28,7 @@ function row(s, index) {
         </div>
       </div>
       <div class="student-metrics">
-        <div><small>Courses</small><b>${s.courseIds.length}</b></div>
+        <div><small>Courses</small><b>${s.courseIds.filter(id => available.has(id)).length}</b></div>
         <div><small>Completed</small><b>${e(s.completed)}</b></div>
         <div><small>Overall score</small><b>${s.accuracy == null ? '—' : e(s.accuracy) + '%'}</b></div>
       </div>
@@ -74,7 +74,9 @@ function showInvite(form, username, { inviteUrl, expiresAt }) {
 }
 
 function coursePicker(form, courses, student) {
-  const assigned = new Set(student?.courseIds || [])
+  const available = new Set(courses.map(c => c.id))
+  const assigned = new Set(student?.courseIds.filter(id => available.has(id)) || [])
+  const unavailable = student ? student.courseIds.length - assigned.size : 0
   const list = [...courses].sort((a, b) => Number(assigned.has(b.id)) - Number(assigned.has(a.id)))
   form.innerHTML = `<h2 id="student-title">${student ? 'Courses for ' + e(student.username) : 'Invite student'}</h2>
     ${student ? '' : `<label class="field">Username<input type="text" name="username" autocomplete="off" autocapitalize="none"
@@ -101,6 +103,7 @@ function coursePicker(form, courses, student) {
         <p class="muted" hidden></p>
       </div>
     </div>
+    ${unavailable ? `<small>${unavailable === 1 ? 'One assigned course is' : unavailable + ' assigned courses are'} unavailable. Saving changes will remove those assignments. Restore archived courses first to keep them.</small>` : ''}
     <small>${student ? 'This student will need to sign in again after access changes.' :
       'You’ll get a private link to share. Your student will choose their own password.'}</small>
     ${actions(student ? 'Save access' : 'Create invite')}`
@@ -115,7 +118,7 @@ function coursePicker(form, courses, student) {
   }))
   const selected = () => choices.filter(c => c.input.checked).map(c => c.input.value)
   const submit = form.querySelector('[type=submit]')
-  function filter() {
+  function filter(event) {
     const query = search.value.trim().toLowerCase()
     const terms = query.split(/\s+/)
     let visible = 0, checked = 0
@@ -124,6 +127,12 @@ function coursePicker(form, courses, student) {
       if (label.hidden) continue
       visible++
       if (input.checked) checked++
+    }
+    if (event?.target === search) empty.parentElement.scrollTop = 0
+    if (only.checked && event?.target?.name === 'course' && !event.target.checked) {
+      const index = choices.findIndex(c => c.input === event.target)
+      const next = choices.slice(index + 1).find(c => !c.label.hidden) || choices.findLast(c => !c.label.hidden)
+      ;(next?.input || only).focus()
     }
     const ids = selected()
     status.textContent = ids.length + ' of ' + choices.length + ' selected'
@@ -157,14 +166,14 @@ function coursePicker(form, courses, student) {
 
 function results(form, student) {
   const items = student.results || []
-  form.innerHTML = `<h2 id="student-title">Results for ${e(student.username)}</h2>
+  form.innerHTML = `<div class="dialog-heading"><h2 id="student-title">Results for ${e(student.username)}</h2>
+      ${button('cancel', 'Close', '')}</div>
     ${items.length ? `<div class="student-tests">${items.map(t => `<div class="list-row">
       <div class="grow"><b>${e(t.title)}</b>
       <div class="muted">${t.mode === 'mock' ? 'Mock exam' : 'Practice'} · ${e(date(t.finishedAt, true))}</div></div>
       <span class="pill">${e(t.correct)} / ${e(t.total)} correct</span>
     </div>`).join('')}</div><small>Showing up to 10 recent completed sessions.</small>` :
-      '<p>This student hasn’t completed a practice set or mock exam yet.</p>'}
-    <div class="actions end">${button('cancel', 'Close', '')}</div>`
+      '<p>This student hasn’t completed a practice set or mock exam yet.</p>'}`
 }
 
 function confirmation(form, student, cmd) {
@@ -181,6 +190,7 @@ function confirmation(form, student, cmd) {
 
 export async function students(root, ui) {
   const { courses, students: list } = await json(endpoint)
+  const available = new Set(courses.map(c => c.id))
   const enrolled = list.filter(s => s.active && s.enrolled).length
   const pending = list.filter(s => s.active && !s.enrolled && s.inviteExpiresAt > Date.now()).length
   root.innerHTML = `<div class="panel student-intro toolbar">
@@ -190,7 +200,7 @@ export async function students(root, ui) {
     <section class="panel stack student-directory">
       <div class="toolbar"><div class="row"><h2>Student list</h2><span class="pill">${list.length}</span></div>
         <div class="actions"><small>${enrolled} active · ${pending} pending</small>${button('refresh', icon('sync') + ' Refresh')}</div></div>
-      ${list.length ? `<div>${list.map(row).join('')}</div>` :
+      ${list.length ? `<div>${list.map((s,i) => row(s, i, available)).join('')}</div>` :
         `<div class="empty"><span class="avatar">${people}</span><h3>No students yet</h3><p class="muted">Invite your first student to start tracking their progress here.</p></div>`}
     </section>`
 
@@ -228,6 +238,7 @@ export async function students(root, ui) {
       if (saving || changed || !read) return
       const body = read()
       const submit = form.querySelector('[type=submit]')
+      if (submit.disabled) return
       const error = form.querySelector('[role=alert]')
       const restore = busyButton(submit, cmd === 'create' ? 'Creating invite…' : 'Saving…')
       error.textContent = ''
@@ -255,6 +266,7 @@ export async function students(root, ui) {
         form.querySelector('[data-student=copy]')?.focus()
       }
     }
-    form.querySelector('[autofocus], [data-student=cancel]')?.focus()
+    form.querySelector('[autofocus], [data-student=cancel]')?.focus({preventScroll:true})
+    dialog.scrollTop = 0
   }
 }

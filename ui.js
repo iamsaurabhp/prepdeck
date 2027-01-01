@@ -88,6 +88,7 @@ export function loadingView(page) {
 }
 export const modal=html=>{
   const d=document.querySelector('#modal')
+  d.removeAttribute?.('aria-labelledby')
   d.innerHTML=html
   if(!d.open)d.showModal()
   d.scrollTop=0
@@ -96,7 +97,8 @@ export const modal=html=>{
 export const close=()=>document.querySelector('#modal').close()
 export function confirm(title,body,buttonText='Confirm') {
   return new Promise(resolve=>{
-    const d=modal(`<form method="dialog" class="stack confirm"><h2>${e(title)}</h2><p>${e(body)}</p><div class="actions end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">${e(buttonText)}</button></div></form>`)
+    const d=modal(`<form method="dialog" class="stack confirm"><h2 id="confirm-title">${e(title)}</h2><p>${e(body)}</p><div class="actions end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">${e(buttonText)}</button></div></form>`)
+    d.setAttribute?.('aria-labelledby','confirm-title')
     d.returnValue=''
     d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true})
   })

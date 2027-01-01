@@ -6,7 +6,8 @@
 .insight-scores,.insight-coverage{display:flex;flex-direction:column;gap:18px}
 .insights .toolbar>h2,.insights .insight-coverage>h2{font-size:20px}
 .insights .toolbar+.muted{margin-top:-12px}
-.insights .dashboard-stats small{line-height:1.35}
+.insights .dashboard-stats>div>div{align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+.insights .dashboard-stats small{line-height:1.35;overflow-wrap:normal;word-break:normal}
 .insights .dashboard-stats strong{margin-top:5px}
 .insights .dashboard-stats .stat-icon{background:var(--soft);color:var(--accent)}
 .insights .dashboard-stats>div:nth-child(3) .stat-icon{background:color-mix(in srgb,var(--green) 12%,var(--panel));color:var(--green)}
@@ -78,12 +79,18 @@
   .insight-chart strong,.insight-chart small{font-size:11px}
   .insight-key{gap:6px 10px;font-size:12px}
 }
+@media(max-width:600px){
+  .insights .dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0;padding:14px 0}
+  .insights .dashboard-stats>div{padding-inline:6px;justify-content:center;text-align:center}
+  .insights .dashboard-stats>div:nth-child(3){border-left:none}
+  .insights .dashboard-stats small{font-size:13px}
+  .insights .dashboard-stats strong{margin-top:2px;font-size:21px}
+}
 @media(max-width:390px){
   .insight-session{flex-direction:column-reverse}
   .insight-score{display:flex;align-items:baseline;gap:10px}
   .insight-progress .score-ring b{width:70px;height:70px;font-size:21px}
   .insight-chart strong,.insight-chart small{font-size:10px}
-  .insights .dashboard-stats>div{padding:0 11px}
 }
 @media(forced-colors:active){
   .insight-chart button[aria-pressed=true]{outline:2px solid Highlight}

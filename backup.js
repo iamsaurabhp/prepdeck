@@ -1,5 +1,5 @@
 import {request, storageScope} from './transport.js'
-import {store, row, flush, waiting, json, courses, questions} from './data.js'
+import {store, row, flush, waiting, json, courses, originalQuestionIds} from './data.js'
 
 // Deliberately exclude bundled course material, credentials, and other local storage.
 const format='prepdeck-backup-v1'
@@ -257,11 +257,8 @@ export async function importData(file){
     history.get(r.id).push(r)
   }
   const original=new Map()
-  async function baseIds(test){
-    if(!original.has(test.id)){
-      const base=await questions(test,true,true)
-      original.set(test.id,new Set(base.map(q=>q.id)))
-    }
+  function baseIds(test){
+    if(!original.has(test.id))original.set(test.id,originalQuestionIds(test))
     return original.get(test.id)
   }
   const records=data.records.sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind))
@@ -304,7 +301,8 @@ export async function importData(file){
         const course=courses(true).find(c=>c.id===a.courseId)
         const tests=course?.tests.filter(t=>!a.testId||t.id===a.testId)||[]
         const permitted=new Set(tests.map(t=>t.id))
-        const base=await Promise.all(tests.map(baseIds))
+        const needsBase=a.ids.some(id=>!a.revisions?.[id])
+        const base=needsBase?await Promise.all(tests.map(baseIds)):[]
         let complete=true
         for(const qid of a.ids){
           if(!a.revisions?.[qid]){
