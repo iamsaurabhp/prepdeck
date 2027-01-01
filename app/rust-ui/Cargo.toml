@@ -1,0 +1,24 @@
+[package]
+name = "prepdeck"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+leptos = { version = "0.8", default-features = false, features = ["csr"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "=0.2.132"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Document","Window","Element","HtmlElement","HtmlSelectElement","Event","EventTarget","CustomEvent","CustomEventInit","HtmlInputElement"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+

@@ -1,11 +1,14 @@
-import { adminSignIn, signIn, passwordProof, storageScope } from './transport.js'
+import {
+  adminSignIn, signIn, passwordProof, storageScope, split, studentLink, studentSignIn,
+  takeInvite, inspectInvite, acceptInvite
+} from './transport.js'
 import { json, flush } from './data.js'
 import { e, icon, confirm, toast } from './ui.js'
 
 const nextKey = () => 'prepdeck:account:' + storageScope()
 const accountRoute = () => location.hash === '#admin'
 export function openAccount() {
-  const next = accountRoute() || sessionStorage.getItem(nextKey()) === 'settings'
+  const next = location.hash !== '#student' && (accountRoute() || sessionStorage.getItem(nextKey()) === 'settings')
   sessionStorage.removeItem(nextKey())
   if (accountRoute()) history.replaceState(null, '', location.pathname)
   return next
@@ -27,7 +30,7 @@ const userField = (value = '', setup = false) => `<label class="field">Username
   ${setup ? '<small>Use 3–40 letters, numbers, periods, underscores or hyphens.</small>' : ''}</label>`
 function passwordField(label, name, setup) {
   return `<div class="field"><label for="account-${name}">${label}</label><div class="pass-wrap">
-    <input id="account-${name}" name="${name}" type="password" required maxlength="256"
+    <input id="account-${name}" name="${name}" type="password" required maxlength="256" autocapitalize="none" spellcheck="false"
       ${setup ? 'autocomplete="new-password" minlength="15"' : 'autocomplete="current-password"'}>
     <button type="button" class="pass-toggle" aria-controls="account-${name}" aria-label="Show ${label.toLowerCase()}">Show</button>
     </div></div>`
@@ -41,10 +44,7 @@ function toggles(root) {
     button.setAttribute('aria-label', button.textContent + ' ' + input.labels[0].textContent.toLowerCase())
   }
 }
-export async function loginScreen(root, configured, error) {
-  const setup = accountRoute() || sessionStorage.getItem(nextKey()) === 'settings'
-  if (setup) sessionStorage.setItem(nextKey(), 'settings')
-  const embedded = window.top !== window
+function entry(root, heading, detail, controls, error = '') {
   root.innerHTML = `<div class="welcome"><section class="entry" aria-label="Prepdeck sign-in">
     <div class="entry-art">
       <div class="entry-logo"><img src="./mark.svg" width="38" height="38" alt="">Prepdeck</div>
@@ -52,56 +52,169 @@ export async function loginScreen(root, configured, error) {
       <div class="entry-note"><h2>Make every question count.</h2>
       <p>Practice by topic, take a timed mock exam and revisit the questions you missed.</p></div>
     </div>
-    <div class="entry-body"><div><h1>${setup ? 'Admin sign-in' : 'Welcome back'}</h1>
-      <p class="muted">${setup ? 'Verify your GitHub account to manage your password.' : 'Sign in to your private study library.'}</p></div>
+    <div class="entry-body"><div><h1>${e(heading)}</h1><p class="muted">${e(detail)}</p></div>
       <p class="account-status" role="status">${e(error)}</p>
-      <div class="password-entry" hidden></div>
-      ${embedded ? '<a class="btn primary" href="./" target="_blank" rel="noopener">Open Prepdeck in a new tab</a>'
-        : configured ? `<button class="btn primary" id="owner-login">${github} Sign in with GitHub</button>`
-        : '<p>Owner sign-in is unavailable.</p>'}
-      <div class="entry-help muted"></div>
+      ${controls}
     </div></section></div>`
-  if (!configured || embedded) return
-  const owner = root.querySelector('#owner-login')
-  owner.onclick = async () => {
-    try { await signIn() } catch (err) { feedback(root, err.message) }
-  }
-  if (setup) return
-  const help = root.querySelector('.entry-help')
+}
+
+const returnLink = '<a class="btn" href="./">Back to Prepdeck</a>'
+export async function prepareInvite(root) {
   try {
-    const { salt } = await json('/api/admin')
-    if (!salt) {
-      help.innerHTML = 'To add a username and password, open <b>Settings → Admin sign-in</b> after signing in.'
-      return
-    }
-    const part = root.querySelector('.password-entry')
-    part.innerHTML = `<form method="post" class="stack">${userField()}${passwordField('Password', 'password', false)}
-      <button type="submit" class="btn primary">Sign in ${icon('arrow')}</button></form><div class="divider">or</div>`
-    part.hidden = false
-    owner.classList.remove('primary')
-    help.textContent = 'Forgot your password? Sign in with GitHub to reset it in Settings.'
-    toggles(part)
-    const form = part.querySelector('form')
+    const token = takeInvite()
+    if (!token) return false
+    sessionStorage.removeItem(nextKey())
+    entry(root, 'Student invitation', 'Checking your invitation…', '')
+    const { username } = await inspectInvite(token)
+    entry(root, 'Set your password', 'Use your invitation to sign in as a student.', `
+      <form method="post" class="stack">
+        <label class="field">Student username<input name="username" autocomplete="username" readonly value="${e(username)}"></label>
+        ${passwordField('New password', 'password', true)}
+        ${passwordField('Confirm password', 'repeat', true)}
+        <small>Use 15 to 256 characters. Choose a password you don’t use elsewhere.</small>
+        <button type="submit" class="btn primary">Save password and sign in ${icon('arrow')}</button>
+      </form>
+      <p class="entry-help muted">Your admin can see your results. Other students can’t see them.</p>
+      <a href="./" class="entry-cancel">Cancel</a>`)
+    toggles(root)
+    const form = root.querySelector('form')
     const submit = form.querySelector('[type=submit]')
     form.onsubmit = async event => {
       event.preventDefault()
       if (submit.disabled) return
-      submit.disabled = owner.disabled = true
+      const {password, repeat} = form.elements
+      if (password.value !== repeat.value) {
+        feedback(root, 'The passwords do not match.')
+        repeat.focus()
+        return
+      }
+      submit.disabled = true
       submit.textContent = 'Signing in…'
       feedback(root, '')
       try {
-        const current = await json('/api/admin')
-        await adminSignIn(form.elements.username.value, form.elements.password.value, current.salt)
+        await acceptInvite(token, password.value)
       } catch (err) {
         feedback(root, err.message)
-        form.elements.password.focus()
-        submit.disabled = owner.disabled = false
-        submit.textContent = 'Sign in'
-      } finally { form.elements.password.value = '' }
+        submit.disabled = false
+        submit.textContent = 'Save password and sign in'
+        password.focus()
+      } finally { password.value = repeat.value = '' }
     }
-  } catch {
-    help.textContent = 'Password sign-in is temporarily unavailable. You can still use GitHub.'
+  } catch (err) {
+    entry(root, 'Student invitation', 'We couldn’t open this invitation.', returnLink, err.message)
   }
+  return true
+}
+
+function passwordLogin(root, student) {
+  const part = root.querySelector('.password-entry')
+  part.innerHTML = `<form method="post" class="stack">${userField()}${passwordField('Password', 'password', false)}
+    <button type="submit" class="btn primary">${student ? 'Student sign-in' : 'Admin sign-in'} ${icon('arrow')}</button>
+    </form>${student ? '' : '<div class="divider">or</div>'}`
+  part.hidden = false
+  toggles(part)
+  const form = part.querySelector('form')
+  const submit = form.querySelector('[type=submit]')
+  const controls = root.querySelectorAll('[data-mode], #owner-login')
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (submit.disabled) return
+    const { username, password } = form.elements
+    submit.disabled = true
+    for (const control of controls) control.disabled = true
+    submit.textContent = 'Signing in…'
+    feedback(root, '')
+    try {
+      if (student) {
+        sessionStorage.removeItem(nextKey())
+        await studentSignIn(username.value, password.value)
+      } else {
+        const current = await json('/api/admin')
+        await adminSignIn(username.value, password.value, current.salt)
+      }
+    } catch (err) {
+      feedback(root, err.message)
+      submit.disabled = false
+      for (const control of controls) control.disabled = false
+      submit.textContent = student ? 'Student sign-in' : 'Admin sign-in'
+      password.focus()
+    } finally { password.value = '' }
+  }
+}
+
+export async function loginScreen(root, configured, error) {
+  if (window.top !== window) {
+    entry(root, 'Welcome back', 'Sign in to your study library.', '<a class="btn primary" href="./" target="_blank" rel="noopener">Open Prepdeck in a new tab</a>')
+    return
+  }
+  if (!configured) {
+    entry(root, 'Welcome back', 'Sign-in is temporarily unavailable.', '<a class="btn" href="./">Try again</a>', error)
+    return
+  }
+  const pages = split()
+  const setup = accountRoute()
+  if (setup) sessionStorage.setItem(nextKey(), 'settings')
+  else sessionStorage.removeItem(nextKey())
+  const studentButton = `<a class="btn primary" href="${e(studentLink())}" rel="noreferrer">Student sign-in ${icon('arrow')}</a>`
+  entry(root, setup ? 'Admin sign-in' : 'Welcome back',
+    setup ? 'Verify your GitHub account to manage your password.' : 'Sign in to your study library.', `
+    ${setup ? '' : `<div class="segmented account-mode" role="group" aria-label="Choose account type">
+      <button type="button" data-mode="student">Student</button>
+      <button type="button" data-mode="admin">Admin</button></div>`}
+    <div class="password-entry" hidden></div>
+    <button class="btn primary" id="owner-login">${github} Sign in with GitHub</button>
+    <div class="entry-help muted"></div>`, error)
+  const owner = root.querySelector('#owner-login')
+  const help = root.querySelector('.entry-help')
+  const part = root.querySelector('.password-entry')
+  const buttons = root.querySelectorAll('[data-mode]')
+  owner.onclick = async () => {
+    try { await signIn() } catch (err) { feedback(root, err.message) }
+  }
+  if (setup) return
+  let selected
+  async function select(mode) {
+    if (mode === selected) return
+    if (selected) feedback(root, '')
+    selected = mode
+    for (const button of buttons) {
+      const active = button.dataset.mode === mode
+      button.classList.toggle('active', active)
+      button.setAttribute('aria-pressed', String(active))
+    }
+    const student = mode === 'student'
+    part.hidden = true
+    part.replaceChildren()
+    owner.hidden = student
+    owner.classList.add('primary')
+    help.textContent = ''
+    if (student) {
+      if (pages) {
+        part.innerHTML = studentButton
+        part.hidden = false
+        help.textContent = 'Continue to the private study site to enter your username and password. New students need an invitation from the admin.'
+      } else {
+        passwordLogin(root, true)
+        help.textContent = 'New here? Open the invitation from your admin. If you forgot your password, ask for a new link.'
+      }
+      return
+    }
+    try {
+      const { salt } = await json('/api/admin')
+      if (selected !== mode) return
+      if (!salt) {
+        help.innerHTML = 'To add a username and password, open <b>Settings → Admin sign-in</b> after signing in.'
+        return
+      }
+      passwordLogin(root, false)
+      owner.classList.remove('primary')
+      help.textContent = 'Forgot your password? Sign in with GitHub to reset it in Settings.'
+    } catch {
+      if (selected === mode) help.textContent = 'Password sign-in is temporarily unavailable. You can still use GitHub.'
+    }
+  }
+  for (const button of buttons) button.onclick = () => select(button.dataset.mode)
+  await select(location.hash === '#student' || (!pages && !error) ? 'student' : 'admin')
 }
 
 const save = body => json('/api/admin', { method:'PUT', headers:{ 'Content-Type':'application/json' },

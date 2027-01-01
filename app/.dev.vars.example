@@ -1,0 +1,14 @@
+# For local Worker testing over HTTPS only. Copy to .dev.vars and keep that file private.
+# In production use Wrangler secrets. Do not put these values in the static site.
+# Set your GitHub OAuth app callback to your site's HTTPS origin followed by /auth/callback.
+GITHUB_CLIENT_ID=""
+GITHUB_CLIENT_SECRET=""
+# Decimal GitHub account ID of the one authorized owner, not their username.
+GITHUB_OWNER_ID=""
+# Generate at least 32 random bytes, for example with the Node crypto randomBytes function.
+SESSION_SECRET=""
+# Optional. Set to the one HTTPS origin allowed to serve the app, without a path.
+APP_ORIGIN=""
+# Optional GitHub Pages frontend URL including the repository name and a trailing slash.
+# Every site on that origin must be trusted. Leave blank for Worker-only deployment.
+PAGES_URL=""

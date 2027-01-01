@@ -22,6 +22,7 @@ export async function checkExpired(except) {
   let changed=false
   try{
     for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&a.deadline<=Date.now()){
+      if(store.session?.user?.role==='student'&&!store.catalog.courses.some(c=>c.id===a.courseId))continue
       try{
         const qs=await loadAttempt(a)
         if(value('attempt',a.id)!==a)continue
@@ -36,6 +37,7 @@ export async function setup(root,ui,mode,opts) {
   const gen=generation
   const cs=courses(),pref=value('settings','preferences')||{}
   const course=cs.find(c=>c.id===(opts.courseId||pref.favorite))||cs[0]
+  if(!course&&store.session?.user?.role==='student'){root.innerHTML='<div class="panel empty"><h2>No assigned courses yet</h2><p>Ask your administrator to assign a course, then sign in again.</p></div>';return}
   if(!course){root.innerHTML='<div class="panel empty">Add a course in Course manager before starting.</div>';return}
   const mock=mode==='mock',tests=course.tests.filter(t=>t.questionCount)
   const active=tests.find(t=>t.id===opts.testId)||tests[0]
@@ -115,6 +117,7 @@ export async function setup(root,ui,mode,opts) {
     f.querySelector('#available').textContent=count?count+' questions available':'No matching questions. Change the filters.'
   }
   if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
+  if(!mock&&opts.topic&&domains.includes(opts.topic))el.topic.value=opts.topic
   if(!standard)el.topic.onchange=el.filter.onchange=update
   update()
   f.onsubmit=ev=>{
@@ -329,28 +332,122 @@ export async function summary(root,ui,opts) {
   const a=value('attempt',opts.id)
   if(!a?.score)throw new Error('This session has not been submitted.')
   const qs=await loadAttempt(a),s=a.score
-  const pc=pct(s.correct,s.total),met=s.correct*100>=s.total*a.pass
-  root.innerHTML=`<div class="panel stack">
-    <div class="toolbar"><div><small>${a.imported?'Imported review · Attempt '+e(a.originalAttempt):date(a.finishedAt,true)+' · '+clock(a.finishedAt-a.createdAt)+' elapsed'}</small>
-    <h2>${e(a.title)}</h2></div><div class="score-ring" style="--pc:${pc}%"><b>${pc}%</b></div></div>
-    <div class="stats">${[['Correct',s.correct],['Incorrect',s.wrong],['Skipped',s.skipped],['Target',a.pass==null?'—':a.pass+'%']].map(([t,v])=>`<div><small>${t}</small><strong>${e(v)}</strong></div>`).join('')}</div>
-    <div class="toolbar">${a.imported?label(a.originalPassed?'correct':'skipped',a.originalResult):label(met?'correct':'skipped',met?'Target reached':'Below practice target')}
-    <div class="actions"><button class="btn" id="retry">Practice again</button><button class="btn primary" data-review="0">Review answers ${icon('arrow')}</button></div></div>
-    </div><div class="panel stack"><div class="toolbar"><h2>Answer review</h2><select aria-label="Review filter"><option value="">All questions</option><option value="wrong">Incorrect</option><option value="skipped">Skipped</option><option value="correct">Correct</option><option value="flagged">Flagged</option></select></div><div class="review-list"></div></div>`
-  const draw=()=>{
-    const f=root.querySelector('select').value
-    root.querySelector('.review-list').innerHTML=qs.map((q,i)=>{
-      const status=s.outcomes[q.id]
-      if(f&&(f==='flagged'?!a.flagged.includes(q.id):status!==f))return ''
-      return `<button type="button" class="list-row review" data-review="${i}"><b>${e(i+1)}</b><span class="grow">${e(shortPrompt(q))}</span>${label(status,status==='wrong'?'Incorrect':status)}${icon('chevron')}</button>`
-    }).join('')||'<p class="muted">No questions match this filter.</p>'
+  const flagged=new Set(a.flagged),topics=new Map()
+  const names={correct:'Correct',wrong:'Incorrect',skipped:'Skipped',flagged:'Flagged'}
+  const answered=s.correct+s.wrong,missed=s.wrong+s.skipped
+  const percentage=(count,total)=>total?Math.round(count*1000/total)/10:0
+  const pc=percentage(s.correct,s.total)
+  const target=a.pass==null?null:Math.ceil(s.total*a.pass/100)
+  const shortfall=target===null?0:Math.max(0,target-s.correct)
+  const result=a.imported?label(a.originalPassed?'correct':'skipped',a.originalResult):
+    target===null?'':label(shortfall?'skipped':'correct',shortfall?'Below practice target':'Target reached')
+  const session=a.imported?'Imported review · Attempt '+e(a.originalAttempt):
+    (a.mode==='mock'?'Mock exam':'Practice')+' · '+date(a.finishedAt,true)+' · '+clock(a.finishedAt-a.createdAt)+' elapsed'
+  // Keep original question positions for navigation, even when a filter hides rows.
+  const rows=qs.map((q,index)=>{
+    const status=s.outcomes[q.id],domain=q.domain||'Uncategorized'
+    if(!topics.has(domain))topics.set(domain,{domain,correct:0,total:0})
+    const topic=topics.get(domain)
+    topic.total++
+    if(status==='correct')topic.correct++
+    return {q,index,status,domain,flag:flagged.has(q.id),
+      search:(domain+' '+q.prompt.map(b=>b.text).join(' ')).toLowerCase()}
+  })
+  const ranked=[...topics.values()].sort((x,y)=>
+    (y.total-y.correct)-(x.total-x.correct)||x.correct/x.total-y.correct/y.total)
+  const topicRow=({domain,correct,total},index)=>{
+    const percent=percentage(correct,total),gap=total-correct
+    return `<button type="button" class="result-topic" data-topic-review="${index}" aria-controls="answer-review">
+      <span class="result-topic-label"><b>${e(domain)}</b>
+      <small>${correct} of ${total} correct${gap?' · '+gap+' to review':''}</small></span>
+      <span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span>
+      <strong>${percent}%</strong>${icon('chevron')}<span class="sr-only">Review ${gap?'incorrect and skipped answers':'all answers'} in this topic</span>
+    </button>`
+  }
+  const metrics=[['correct',s.correct,'check'],['wrong',s.wrong,'close'],['skipped',s.skipped,'arrow'],['flagged',flagged.size,'flag']]
+  root.innerHTML=`<section class="panel stack result-overview" aria-labelledby="result-title">
+    <div class="result-head">
+      <div class="score-ring" style="--pc:${pc}%"><b><span class="sr-only">Score </span>${pc}%</b></div>
+      <div class="result-copy"><small>${session}</small><h2 id="result-title">${e(a.title)}</h2>
+        <div class="row">${result}<span>${s.correct} of ${s.total} correct${a.pass==null?'':' · Target '+e(a.pass)+'%'}</span></div>
+      </div>
+    </div>
+    <div class="result-metrics">${metrics.map(([key,n,symbol])=>`<button type="button" data-result-filter="${key}" aria-controls="answer-review"
+      class="result-metric result-${key}" ${n?'':'disabled'}>
+      <span>${icon(symbol)}${names[key]}</span><b>${e(n)}</b>
+      <span class="sr-only">${n?'Review these questions':''}</span></button>`).join('')}</div>
+    <div class="toolbar result-next">
+      <div class="result-insight">${icon('target')}<span>${shortfall&&!a.imported?
+        `${shortfall} more correct ${shortfall===1?'answer':'answers'} to reach your target`:
+        answered?`${percentage(s.correct,answered)}% accuracy on ${answered} answered ${answered===1?'question':'questions'}`:
+        'No questions answered'}</span></div>
+      <div class="actions"><button type="button" class="btn" id="retry">Practice again</button>
+      <button type="button" class="btn primary" data-review="0">Review answers ${icon('arrow')}</button></div>
+    </div>
+  </section>
+  ${ranked.length?`<section class="panel result-topics" aria-labelledby="topic-title">
+    <div class="toolbar"><h2 id="topic-title">Topic breakdown</h2>
+      ${missed?`<button type="button" class="btn small" data-result-filter="missed" aria-controls="answer-review">Review missed (${missed}) ${icon('arrow')}</button>`:''}</div>
+    <p class="muted">${missed?'Topics with the most incorrect or skipped questions come first.':'All questions correct. Select a topic to revisit its answers.'}</p>
+    ${ranked.slice(0,4).map(topicRow).join('')}
+    ${ranked.length>4?`<details><summary>${ranked.length-4} more ${ranked.length===5?'topic':'topics'}</summary>${ranked.slice(4).map((r,i)=>topicRow(r,i+4)).join('')}</details>`:''}
+  </section>`:''}
+  <section class="panel stack result-review" id="answer-review" aria-labelledby="answer-title">
+    <div class="toolbar"><h2 id="answer-title" tabindex="-1">Answer review</h2>
+      <small role="status" class="result-tally"></small></div>
+    <div class="result-tools">
+      <label>${icon('search')}<input type="search" aria-label="Search question text or number" placeholder="Find a question or number"></label>
+      <select aria-label="Review filter"><option value="">All questions</option><option value="missed">Incorrect or skipped</option>
+        ${Object.entries(names).map(([key,title])=>`<option value="${key}">${title}</option>`).join('')}</select>
+      <select aria-label="Review topic"><option value="">All topics</option>
+        ${ranked.map((item,i)=>`<option value="${i}">${e(item.domain)}</option>`).join('')}</select>
+      <button type="button" class="btn small" data-reset-review>Reset</button>
+    </div>
+    <div class="review-list"></div>
+  </section>`
+  const filter=root.querySelector('[aria-label="Review filter"]')
+  const topic=root.querySelector('[aria-label="Review topic"]')
+  const search=root.querySelector('input[type=search]')
+  const reset=root.querySelector('[data-reset-review]')
+  function draw(){
+    const f=filter.value,needle=search.value.trim().toLowerCase()
+    const domain=topic.value===''?null:ranked[Number(topic.value)].domain
+    const list=rows.filter(item=>{
+      if(domain!==null&&domain!==item.domain)return false
+      if(f&&!(f==='flagged'?item.flag:f==='missed'?item.status!=='correct':item.status===f))return false
+      return !needle||String(item.index+1)===needle.replace(/^#/,'')||item.search.includes(needle)
+    })
+    reset.disabled=!(f||needle||domain!==null)
+    root.querySelector('.result-tally').textContent=list.length+' of '+qs.length+(qs.length===1?' question':' questions')
+    root.querySelector('.review-list').innerHTML=list.map(({q,status,index,flag,domain})=>{
+      const answer=a.answers[q.id]?.join(', ')||'—'
+      return `<button type="button" class="review result-answer" data-review="${index}">
+        <b class="result-number"><span class="sr-only">Question </span>${index+1}</b>
+        <span class="grow"><small>${flag?icon('flag')+'<span class="sr-only">Flagged · </span>':''}${e(domain)}</small>
+          <span>${e(shortPrompt(q))}</span>
+          <small>${status==='skipped'?'No answer':'Your answer '+e(answer)}${status==='correct'?'':' · Correct answer '+e(q.key.join(', '))}</small></span>
+        ${label(status,names[status])}${icon('chevron')}</button>`
+    }).join('')||'<p class="muted">No matching questions. Try another filter or reset the list.</p>'
   }
   draw()
-  root.querySelector('select').onchange=draw
+  topic.onchange=filter.onchange=search.oninput=draw
   root.querySelector('#retry').onclick=()=>ui.go(a.mode,{courseId:a.courseId,testId:a.testId||(a.mode==='mock'?'mix':null)})
   root.onclick=ev=>{
-    const b=ev.target.closest('[data-review]')
-    if(b)ui.go('quiz',{id:a.id,index:Number(b.dataset.review)})
+    const b=ev.target.closest('button')
+    if(!b)return
+    const {review,resultFilter,topicReview}=b.dataset
+    if(review!==undefined)return ui.go('quiz',{id:a.id,index:Number(review)})
+    if(b!==reset&&resultFilter===undefined&&topicReview===undefined)return
+    const choice=ranked[topicReview]
+    search.value=''
+    topic.value=topicReview??''
+    filter.value=resultFilter??(choice&&choice.total>choice.correct?'missed':'')
+    draw()
+    if(b===reset)search.focus()
+    else{
+      root.querySelector('#answer-title').focus({preventScroll:true})
+      root.querySelector('#answer-review').scrollIntoView({block:'start'})
+    }
   }
 }
 

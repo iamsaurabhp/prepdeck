@@ -12,6 +12,13 @@
 .entry-body .btn{min-height:47px;font-size:15px}
 .entry-body form{gap:16px}
 .entry-body .btn[type=submit]{margin-top:4px}
+.entry-body .password-entry>.btn{width:100%}
+.entry-body .account-mode{gap:4px}
+.entry-body .account-mode button{min-height:40px}
+.entry-body .account-mode button:hover:not(:disabled){color:var(--accent)}
+.entry-body .entry-cancel{text-align:center;font-size:14px;font-weight:650}
+.entry-body input[readonly]{background:var(--bg);color:var(--ink)}
+.entry-body:has(.account-mode){padding-block:clamp(24px,4vw,44px);gap:18px}
 .entry-help{color:var(--muted);line-height:1.65}
 .entry-help:empty,.account-status:empty{display:none}
 .entry-body .divider{display:flex;align-items:center;gap:14px;line-height:1;margin-top:22px;color:var(--muted);font-size:13px}

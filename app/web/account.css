@@ -1,0 +1,49 @@
+.welcome{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:32px 22px;background:radial-gradient(ellipse at top left,#ebeaff,transparent 62%),var(--bg)}
+.entry{width:min(940px,100%);display:grid;grid-template-columns:1fr 1fr;min-height:510px;background:var(--panel);box-shadow:0 20px 70px #30288e15;border-radius:26px;overflow:hidden;border:1px solid #32277810}
+.entry-art{background:linear-gradient(145deg,#3e32be 1%,#594ddc 53%,#7064e8);color:white;display:flex;flex-direction:column;justify-content:space-between;padding:40px 44px 46px;gap:20px;min-width:0}
+.entry-logo{display:flex;align-items:center;gap:12px;font-size:26px;letter-spacing:-1px;font-weight:790}
+.entry-logo img{border-radius:11px;box-shadow:0 0 0 1px #ffffff4a}
+.deck-art{display:block;width:115%;margin:0 -7.5%;align-self:center}
+.entry-note h2{font-size:clamp(28px,3.2vw,38px);line-height:1.12;letter-spacing:-.045em;max-width:16ch;text-wrap:balance}
+.entry-note p{margin-top:14px;color:#f1f0ff;max-width:40ch;line-height:1.55}
+.entry-body{display:flex;flex-direction:column;justify-content:center;gap:22px;padding:clamp(28px,5vw,62px);min-width:0}
+.entry-body h1{font-size:30px;letter-spacing:-.04em}
+.entry-body h1+p{font-size:15px;margin-top:8px}
+.entry-body .btn{min-height:47px;font-size:15px}
+.entry-body form{gap:16px}
+.entry-body .btn[type=submit]{margin-top:4px}
+.entry-body .password-entry>.btn{width:100%}
+.entry-body .account-mode{gap:4px}
+.entry-body .account-mode button{min-height:40px}
+.entry-body .account-mode button:hover:not(:disabled){color:var(--accent)}
+.entry-body .entry-cancel{text-align:center;font-size:14px;font-weight:650}
+.entry-body input[readonly]{background:var(--bg);color:var(--ink)}
+.entry-body:has(.account-mode){padding-block:clamp(24px,4vw,44px);gap:18px}
+.entry-help{color:var(--muted);line-height:1.65}
+.entry-help:empty,.account-status:empty{display:none}
+.entry-body .divider{display:flex;align-items:center;gap:14px;line-height:1;margin-top:22px;color:var(--muted);font-size:13px}
+.entry-body .divider:before,.entry-body .divider:after{content:"";background:var(--line);height:1px;flex:1}
+.account-heading{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.account-heading span{border-radius:20px;background:var(--soft);font-size:12px;font-weight:670;color:var(--accent);padding:5px 10px}
+.account-heading+p{margin-top:-8px}
+.account-status{color:var(--red);font-size:14px;line-height:1.5}
+.account-status.account-ok{color:var(--green)}
+.pass-wrap{display:flex;position:relative}
+.pass-wrap input[name]{width:100%;padding-inline-end:72px}
+.pass-toggle{position:absolute;inset:4px 4px 4px auto;min-width:58px;color:var(--accent);font-size:13px;font-weight:660;border-radius:7px}
+.pass-toggle:hover{background:var(--soft)}
+#admin-panel{scroll-margin-top:88px}
+#admin-panel p{overflow-wrap:anywhere}
+@media(max-width:760px){
+  .welcome{padding:22px 15px}
+  .entry{grid-template-columns:1fr;max-width:470px;min-height:auto;border-radius:20px}
+  .entry-art{padding:24px;flex-direction:row;align-items:center;position:relative;overflow:hidden;min-height:104px}
+  .entry-logo{font-size:23px;gap:9px}
+  .entry-logo img{width:32px;height:32px}
+  .entry-note{display:none}
+  .deck-art{width:46%;position:absolute;right:0;margin:0;max-height:100%}
+  .entry-body{padding:28px 24px;gap:19px}
+  .entry-body h1{font-size:26px}
+  .entry-body input[name],#admin-panel input[name]{font-size:16px}
+}
+@media(max-width:355px){.deck-art{width:35%}.entry-art,.entry-body{padding:20px}}

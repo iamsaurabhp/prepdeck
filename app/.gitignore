@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+.env*
+.local/
+dist/
+bank/
+*.sqlite*
+*.db
+*.log
+*.zip
+.DS_Store
+rust-ui/target/
+Prior reviews.json
+

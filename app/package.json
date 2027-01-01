@@ -1,0 +1,24 @@
+{
+  "name": "prepdeck",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --no-warnings scripts/local.mjs",
+    "build": "node scripts/build.mjs",
+    "verify:bank": "node scripts/verify-bank.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
+    "build:rust": "node scripts/rust.mjs",
+    "test": "node --test test/*.test.mjs",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "6.0.3",
+    "@fontsource-variable/dm-sans": "6.0.2",
+    "@fontsource-variable/figtree": "6.0.1",
+    "wrangler": "4.177.0"
+  }
+}

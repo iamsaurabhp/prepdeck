@@ -1,0 +1,453 @@
+import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date} from './ui.js'
+import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
+import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
+
+let ticker, generation=0, clearFocus
+export function leaveQuiz(){clearFocus?.();clearInterval(ticker);generation++}
+const primary='primary', label=(id,t)=>`<span class="pill ${e(id)}">${e(t)}</span>`
+const countAnswered=a=>Object.values(a.answers).filter(x=>x.length).length
+function save(a) {
+  a.updatedAt=Math.max(Date.now(),(a.updatedAt||0)+1)
+  return put('attempt',a.id,a)
+}
+function finishAttempt(a,qs){
+  a.finishedAt=Math.min(Date.now(),a.deadline||Infinity)
+  a.score=score(qs,a.answers)
+  return save(a)
+}
+let checking=false
+export async function checkExpired(except) {
+  if(checking)return false
+  checking=true
+  let changed=false
+  try{
+    for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&a.deadline<=Date.now()){
+      if(store.session?.user?.role==='student'&&!store.catalog.courses.some(c=>c.id===a.courseId))continue
+      try{
+        const qs=await loadAttempt(a)
+        if(value('attempt',a.id)!==a)continue
+        await finishAttempt(structuredClone(a),qs)
+        changed=true
+      }catch(err){toast('An expired exam could not sync. '+err.message)}
+    }
+  }finally{checking=false}
+  return changed
+}
+export async function setup(root,ui,mode,opts) {
+  const gen=generation
+  const cs=courses(),pref=value('settings','preferences')||{}
+  const course=cs.find(c=>c.id===(opts.courseId||pref.favorite))||cs[0]
+  if(!course&&store.session?.user?.role==='student'){root.innerHTML='<div class="panel empty"><h2>No assigned courses yet</h2><p>Ask your administrator to assign a course, then sign in again.</p></div>';return}
+  if(!course){root.innerHTML='<div class="panel empty">Add a course in Course manager before starting.</div>';return}
+  const mock=mode==='mock',tests=course.tests.filter(t=>t.questionCount)
+  const active=tests.find(t=>t.id===opts.testId)||tests[0]
+  const custom=mock&&opts.testId==='mix'
+  const standard=mock&&!custom
+  const pool=standard?(active?await questions(active):[]):await coursePool(course)
+  if(gen!==generation)return
+  const review=reviewMap(attempts().filter(a=>a.courseId===course.id))
+  const filterTypes={
+    all:['All questions',()=>true],
+    missed:['Incorrect answers',q=>review.get(q.id)?.outcome==='wrong'],
+    due:['Due for review',q=>review.get(q.id)?.due<=Date.now()],
+    new:['Unanswered',q=>!review.has(q.id)],
+    saved:['Bookmarks',q=>!!value('bookmark',q.id)]
+  }
+  let busy=false
+  async function launch(qs,minutes,pass) {
+    if(busy||!qs.length||gen!==generation)return
+    busy=true
+    try{
+      // A draft carries the previous revision (zero for a new question).
+      // Resolve only the selected questions, at launch rather than at setup.
+      if(qs.some(q=>row('question',q.id)?.operation)){
+        try{await flush()}catch(err){throw new Error('Sync the edited questions before starting. '+err.message)}
+        if(gen!==generation)return
+      }
+      const selected=qs.map(q=>{
+        const r=row('question',q.id)
+        if(!r?.value&&!q.added&&!q.version&&!r?.operation)return q
+        if(r?.operation||!r?.version||!r.value||r.value.hidden||r.value.testId!==q.testId){
+          throw new Error('Questions changed. Sync and reopen this test before starting.')
+        }
+        return {...r.value,version:r.version}
+      })
+      const a=newAttempt({mode,courseId:course.id,examCode:course.examCode,testId:standard?active.id:null,
+        title:standard?active.title:custom?course.examCode+' · Custom mock ('+qs.length+')':course.examCode+' · '+qs.length+' practice question'+(qs.length===1?'':'s'),
+        minutes,pass,questions:selected})
+      await save(a)
+      if(gen===generation)await ui.go('quiz',{id:a.id})
+    }catch(err){if(gen===generation)toast(err.message);busy=false}
+  }
+  if(opts.quick&&pool.length){
+    await launch(shuffle(pool).slice(0,10),0,course.pass??75)
+    if(gen!==generation)return
+  }
+  const domains=[...new Set(pool.map(q=>q.domain))].sort()
+  const chosen=opts.filter||'all'
+  root.innerHTML=`<div class="builder"><form class="panel stack">
+    <div class="segmented"><button type="button" class="${!mock?'active':''}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" data-mode="mock">${icon('mock')} Mock exam</button></div>
+    <label class="field">Course<select name="course">${courseOptions(cs,course.id)}</select></label>
+    ${!pool.length?'<p>No questions available. Create questions in Course manager.</p>':mock?`
+    <label class="field">Test<select name="test">${tests.map(t=>`<option value="${e(t.id)}" ${!custom&&t.id===active.id?'selected':''}>${e(t.title)} · ${e(t.questionCount)} questions</option>`).join('')}<option value="mix" ${custom?'selected':''}>Custom mock · mix questions across tests</option></select></label>
+    ${custom?`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label><div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}">${title} (${pool.filter(filter).length})</option>`).join('')}</select></label><label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`:''}
+    <div class="grid2"><label class="field">Time limit in minutes<input name="minutes" type="number" required min="0" max="1440" value="${e(course.minutes??90)}"><small>Use 0 for an untimed exam.</small></label>
+    <label class="field">Target score (%)<input name="pass" type="number" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal study target</small></label></div>`:`
+    <label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label>
+    <div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title} (${pool.filter(filter).length})</option>`).join('')}</select></label>
+    <label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`}
+    ${pool.length?`<label class="checkbox"><input type="checkbox" name="randomize" ${standard?'':'checked'}> Shuffle questions</label>
+    <div class="toolbar"><small id="available"></small><button type="submit" class="btn primary">${mock?'Start mock exam':'Start practice'} ${icon('arrow')}</button></div>`:''}
+  </form>
+  <aside class="panel guide stack"><span class="stat-icon">${icon(mock?'clock':'spark')}</span><h2>${mock?'Exam mode':'Practice at your pace'}</h2>
+  ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>A timed exam keeps counting down when you leave. At expiry, your saved selections are graded.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
+  <small>${store.session.local?'Progress saves to this computer.':'Progress syncs with your account.'}</small></aside></div>`
+  const f=root.querySelector('form'),el=f.elements
+  root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>ui.go(b.dataset.mode,{courseId:course.id}))
+  el.course.onchange=()=>ui.go(mode,{courseId:el.course.value})
+  if(!pool.length)return
+  const available=()=>standard?pool:pool.filter(q=>(!el.topic.value||q.domain===el.topic.value)&&filterTypes[el.filter.value][1](q))
+  function update(){
+    const count=available().length
+    if(!standard){
+      el.size.max=Math.min(count||1,500)
+      el.size.value=Math.min(Number(el.size.value)||pref.size||10,Number(el.size.max))
+    }
+    f.querySelector('[type=submit]').disabled=!count
+    f.querySelector('#available').textContent=count?count+' questions available':'No matching questions. Change the filters.'
+  }
+  if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
+  if(!mock&&opts.topic&&domains.includes(opts.topic))el.topic.value=opts.topic
+  if(!standard)el.topic.onchange=el.filter.onchange=update
+  update()
+  f.onsubmit=ev=>{
+    ev.preventDefault()
+    const group=available()
+    const sorted=el.randomize.checked?shuffle(group):group
+    launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75))
+  }
+}
+function blocks(list=[]) {
+  return list.map(b=>{
+    const tag=b.code?'pre':'p'
+    return (b.text?`<${tag}>${e(b.text)}</${tag}>`:'')+(b.images||[]).map(path=>`<button type="button" class="diagram" title="Enlarge diagram" data-diagram="${e(path)}"><img loading="lazy" ${imageSource(path)} alt="Study diagram">${icon('expand')}</button>`).join('')
+  }).join('')
+}
+const shortPrompt=q=>q.prompt.map(b=>b.text).join(' ').slice(0,128)||'Diagram question'
+export async function openAttempt(root,ui,opts) {
+  const gen=generation
+  let source=value('attempt',opts.id)
+  const a=structuredClone(source)
+  if(!a||a.id!==opts.id)throw new Error('This session is unavailable.')
+  const qs=await loadAttempt(a)
+  if(gen!==generation)return
+  if(value('attempt',a.id)!==source)return openAttempt(root,ui,opts)
+  if(!a.score&&a.deadline&&a.deadline<=Date.now()){
+    await finishAttempt(a,qs)
+    if(gen===generation)return ui.go('result',{id:a.id})
+    return
+  }
+  const readOnly=!!a.score
+  let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
+  let submitting=false,focused=false
+  const isChecked=q=>readOnly||a.checked.includes(q.id)
+  // Focus mode belongs to this view. It never changes a session or its deadline.
+  function exitOnEscape(ev){
+    if(ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
+    ev.preventDefault()
+    toggleFocus()
+  }
+  function toggleFocus(){
+    if(focused)clearFocus()
+    else{
+      focused=true
+      document.body.classList.add('quiz-focus')
+      document.addEventListener('keydown',exitOnEscape)
+      clearFocus=()=>{
+        focused=false
+        document.body.classList.remove('quiz-focus')
+        document.removeEventListener('keydown',exitOnEscape)
+        clearFocus=undefined
+      }
+    }
+    render()
+    window.scrollTo(0,0)
+    root.querySelector('[data-q="focus"]').focus({preventScroll:true})
+  }
+  function current(){
+    if(gen!==generation)return false
+    const latest=value('attempt',a.id)
+    if(latest===source)return true
+    // Acknowledging our own staged write replaces the object, not its contents.
+    if(JSON.stringify(latest)===JSON.stringify(source)){source=latest;return true}
+    close()
+    if(latest)ui.go('quiz',{id:a.id})
+    else ui.go('history')
+    toast('This session changed in another browser. Loaded the latest saved copy.')
+    return false
+  }
+  function persist(){
+    save(a).catch(err=>toast(err.message))
+    // put() stages synchronously, so rapid clicks never wait for the network.
+    source=value('attempt',a.id)
+  }
+  function move(id){
+    if(id<0||id>=qs.length)return
+    i=id
+    if(!readOnly){a.position=i;persist()}
+    render();window.scrollTo(0,0)
+    root.querySelector('.question-position')?.focus({preventScroll:true})
+  }
+  function render(){
+    const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
+    const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
+    const last=i===qs.length-1
+    const picked=k=>selected.includes(k)
+    const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
+    const answered=countAnswered(a),progress=pct(answered,qs.length)
+    const navigation=`<div class="toolbar"><h3 id="question-map">Questions</h3><div class="actions">
+        <small>${answered} / ${qs.length}${focused?' answered':''}</small>
+        ${focused?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
+       <div class="bar"><i style="width:${progress}%"></i></div>
+       <div class="qnums">${qs.map((o,k)=>{
+         const flagged=a.flagged.includes(o.id)
+         const state=isChecked(o)?grade(o,a.answers[o.id]):a.answers[o.id]?.length?'answered':'unanswered'
+         return `<button type="button" data-num="${k}" title="Question ${k+1}" aria-label="Question ${k+1}, ${state}${flagged?', flagged':''}" ${i===k?'aria-current="step"':''} class="${i===k?'here ':''}${state} ${flagged?'flagged':''}">${k+1}</button>`
+       }).join('')}</div>
+       <div class="toolbar"><small>${e(a.flagged.length)} flagged · ${qs.length-answered} unanswered</small>
+       ${focused&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${left}</b></span>`:''}</div>`
+    const position=`Question ${e(i+1)} / ${qs.length}`
+    const back=readOnly?'Results':'Save & exit'
+    root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+'<span>'+back+'</span>','ghost small',a.id,`title="${back}"`)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
+      <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer" role="timer">${left}</b></span>`:''}
+      <button type="button" class="btn small" data-q="focus" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
+      ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
+      ${focused?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
+      <div class="quiz-grid"><div class="panel stack quiz-main">
+       <div class="toolbar"><div class="row">${focused?
+         `<button type="button" class="pill question-position" data-q="jump" aria-haspopup="dialog" title="Jump to a question">${position}<span class="sr-only">, jump to a question</span>${icon('chevron')}</button>`:
+         `<span tabindex="-1" class="pill question-position">${position}</span>`}</div>
+       <div class="actions">${readOnly?'':`<button type="button" class="iconBtn ${marked?'selected':''}" data-q="flag" aria-label="Flag for review" title="Flag for this session" aria-pressed="${marked}">${icon('flag')}</button>`}
+       <button type="button" class="iconBtn ${saved?'selected':''}" data-q="bookmark" aria-label="Bookmark question" title="Bookmark question" aria-pressed="${saved}">${icon('bookmark')}</button></div></div>
+       <div class="prompt"><small>${e(q.domain)}</small>${blocks(q.prompt)}</div>
+       <div class="stack choices"><small>${q.key.length===1?'Select one answer':'Select '+e(q.key.length)+' answers'}${checked?'':' · '+e(selected.length)+' selected'}</small>
+       ${q.options.map(o=>{
+        const k=o.id,good=checked&&q.key.includes(k),bad=checked&&picked(k)&&!good
+        return `<div class="choice ${good?'right':bad?'wrong':picked(k)?'picked':''}"><button type="button" class="pick" data-pick="${e(k)}" aria-pressed="${picked(k)}" ${checked?'disabled':''}><span>${e(k)}</span><span class="sr-only">Option ${e(k)}: ${e(o.body.map(b=>b.text).join(' ').slice(0,70))}</span></button><div class="choice-body">${blocks(o.body)}</div><div class="mark">${good?icon('check'):bad?icon('close'):picked(k)?icon('check'):''}</div></div>`
+       }).join('')}</div>
+       <div class="toolbar"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
+       ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
+       <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>
+       ${checked?`<article class="feedback stack" tabindex="-1"><div class="row">${label(status,status==='correct'?'Correct':status==='wrong'?'Incorrect':'Skipped')}<b>Answer · ${e(q.key.join(', '))}</b></div><small>Your answer · ${e(selected.join(', ')||'None')}</small>
+       <h3>Explanation</h3><div class="explanation">${blocks(q.explanation)}${Object.entries(q.feedback||{}).map(([key,body])=>`<div class="option-notes"><b>Option ${e(key)}</b>${blocks(body)}</div>`).join('')}</div></article>`:''}
+      </div>${focused?`<dialog class="focus-map" aria-labelledby="question-map"><div class="stack">${navigation}</div></dialog>`:
+        `<aside class="panel navigator stack">${navigation}</aside>`}</div>`
+  }
+  async function finish(auto=false) {
+    if(submitting||readOnly)return
+    if(!auto&&!await confirm('Finish this session?',countAnswered(a)+' of '+qs.length+' questions answered. Your score and review will be saved.','Submit answers'))return
+    if(submitting||!current())return
+    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)auto=true
+    submitting=true;clearInterval(ticker)
+    root.querySelector('.focus-map[open]')?.close()
+    if(auto){close();toast('Time is up. Your saved answers were graded.')}
+    try {await finishAttempt(a,qs)}catch(err){toast(err.message)}
+    if(gen===generation)await ui.go('result',{id:a.id})
+  }
+  root.onclick=async ev=>{
+    if(submitting||!current())return
+    const img=ev.target.closest('[data-diagram]')
+    if(img) {
+      const dialog=modal(`<div class="stack"><div class="toolbar"><b>Diagram</b><button type="button" class="btn small">Close</button></div><img class="zoomed" ${imageSource(img.dataset.diagram)} alt="Enlarged study diagram"></div>`)
+      dialog.querySelector('button').onclick=close;return
+    }
+    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)return finish(true)
+    const q=qs[i],b=ev.target.closest('button'),cmd=b?.dataset.q
+    if(cmd==='focus')return toggleFocus()
+    if(cmd==='jump'){
+      const map=root.querySelector('.focus-map')
+      map.showModal()
+      map.querySelector('[aria-current]').focus()
+      return
+    }
+    if(cmd==='close-map')return b.closest('dialog').close()
+    if(b?.dataset.num!==undefined){
+      b.closest('dialog')?.close()
+      return move(Number(b.dataset.num))
+    }
+    if(cmd==='next'||cmd==='prev')return move(i+(cmd==='next'?1:-1))
+    if(cmd==='finish')return finish()
+    if(cmd==='return')return ui.go('result',{id:a.id})
+    if(cmd==='bookmark') {
+      try{await put('bookmark',q.id,value('bookmark',q.id)?null:{attemptId:a.id,courseId:a.courseId,examCode:a.examCode,title:shortPrompt(q),domain:q.domain})
+        if(submitting||!current())return
+        // A delayed save must not dismiss the question map or steal keyboard focus.
+        if(qs[i]===q){
+          const button=root.querySelector('[data-q="bookmark"]'),saved=!!value('bookmark',q.id)
+          button?.classList.toggle('selected',saved)
+          button?.setAttribute('aria-pressed',String(saved))
+        }
+        document.querySelector('#countSaved').textContent=all('bookmark').length||''
+      }catch(err){toast(err.message)}
+      return
+    }
+    if(readOnly)return
+    if(cmd==='flag'){
+      a.flagged=a.flagged.includes(q.id)?a.flagged.filter(x=>x!==q.id):a.flagged.concat(q.id)
+    }else if(isChecked(q))return
+    else if(cmd==='check'){
+      if(a.answers[q.id]?.length!==q.key.length)return
+      a.checked.push(q.id)
+    }else{
+      const pick=ev.target.closest('.choice')?.querySelector('.pick')?.dataset.pick
+      if(!pick)return
+      let selected=a.answers[q.id]||[]
+      if(selected.includes(pick))selected=selected.filter(x=>x!==pick)
+      else if(q.key.length===1)selected=[pick]
+      else if(selected.length<q.key.length)selected=[...selected,pick].sort()
+      else return toast('Deselect a choice before selecting another.')
+      a.answers[q.id]=selected
+    }
+    const refocus=document.activeElement===b
+    a.position=i;persist();render()
+    if(refocus&&cmd==='flag')root.querySelector('[data-q="flag"]')?.focus({preventScroll:true})
+    if(refocus&&b?.dataset.pick)root.querySelectorAll('[data-pick]')[q.options.findIndex(o=>o.id===b.dataset.pick)]?.focus({preventScroll:true})
+    if(cmd==='check'){
+      const feedback=root.querySelector('.feedback')
+      feedback?.focus({preventScroll:true})
+      feedback?.scrollIntoView({block:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+    }
+  }
+  render()
+  if(!readOnly&&a.deadline)ticker=setInterval(()=>{
+    const left=a.deadline-Date.now()
+    if(left<=0)return finish(true)
+    const span=root.querySelector('#timer')
+    if(span)span.textContent=clock(left)
+    const mapTimer=focused&&root.querySelector('#map-timer')
+    if(mapTimer)mapTimer.textContent=clock(left)
+  },500)
+}
+export async function summary(root,ui,opts) {
+  const a=value('attempt',opts.id)
+  if(!a?.score)throw new Error('This session has not been submitted.')
+  const qs=await loadAttempt(a),s=a.score
+  const flagged=new Set(a.flagged),topics=new Map()
+  const names={correct:'Correct',wrong:'Incorrect',skipped:'Skipped',flagged:'Flagged'}
+  const answered=s.correct+s.wrong,missed=s.wrong+s.skipped
+  const percentage=(count,total)=>total?Math.round(count*1000/total)/10:0
+  const pc=percentage(s.correct,s.total)
+  const target=a.pass==null?null:Math.ceil(s.total*a.pass/100)
+  const shortfall=target===null?0:Math.max(0,target-s.correct)
+  const result=a.imported?label(a.originalPassed?'correct':'skipped',a.originalResult):
+    target===null?'':label(shortfall?'skipped':'correct',shortfall?'Below practice target':'Target reached')
+  const session=a.imported?'Imported review · Attempt '+e(a.originalAttempt):
+    (a.mode==='mock'?'Mock exam':'Practice')+' · '+date(a.finishedAt,true)+' · '+clock(a.finishedAt-a.createdAt)+' elapsed'
+  // Keep original question positions for navigation, even when a filter hides rows.
+  const rows=qs.map((q,index)=>{
+    const status=s.outcomes[q.id],domain=q.domain||'Uncategorized'
+    if(!topics.has(domain))topics.set(domain,{domain,correct:0,total:0})
+    const topic=topics.get(domain)
+    topic.total++
+    if(status==='correct')topic.correct++
+    return {q,index,status,domain,flag:flagged.has(q.id),
+      search:(domain+' '+q.prompt.map(b=>b.text).join(' ')).toLowerCase()}
+  })
+  const ranked=[...topics.values()].sort((x,y)=>
+    (y.total-y.correct)-(x.total-x.correct)||x.correct/x.total-y.correct/y.total)
+  const topicRow=({domain,correct,total},index)=>{
+    const percent=percentage(correct,total),gap=total-correct
+    return `<button type="button" class="result-topic" data-topic-review="${index}" aria-controls="answer-review">
+      <span class="result-topic-label"><b>${e(domain)}</b>
+      <small>${correct} of ${total} correct${gap?' · '+gap+' to review':''}</small></span>
+      <span class="bar" aria-hidden="true"><i style="width:${percent}%"></i></span>
+      <strong>${percent}%</strong>${icon('chevron')}<span class="sr-only">Review ${gap?'incorrect and skipped answers':'all answers'} in this topic</span>
+    </button>`
+  }
+  const metrics=[['correct',s.correct,'check'],['wrong',s.wrong,'close'],['skipped',s.skipped,'arrow'],['flagged',flagged.size,'flag']]
+  root.innerHTML=`<section class="panel stack result-overview" aria-labelledby="result-title">
+    <div class="result-head">
+      <div class="score-ring" style="--pc:${pc}%"><b><span class="sr-only">Score </span>${pc}%</b></div>
+      <div class="result-copy"><small>${session}</small><h2 id="result-title">${e(a.title)}</h2>
+        <div class="row">${result}<span>${s.correct} of ${s.total} correct${a.pass==null?'':' · Target '+e(a.pass)+'%'}</span></div>
+      </div>
+    </div>
+    <div class="result-metrics">${metrics.map(([key,n,symbol])=>`<button type="button" data-result-filter="${key}" aria-controls="answer-review"
+      class="result-metric result-${key}" ${n?'':'disabled'}>
+      <span>${icon(symbol)}${names[key]}</span><b>${e(n)}</b>
+      <span class="sr-only">${n?'Review these questions':''}</span></button>`).join('')}</div>
+    <div class="toolbar result-next">
+      <div class="result-insight">${icon('target')}<span>${shortfall&&!a.imported?
+        `${shortfall} more correct ${shortfall===1?'answer':'answers'} to reach your target`:
+        answered?`${percentage(s.correct,answered)}% accuracy on ${answered} answered ${answered===1?'question':'questions'}`:
+        'No questions answered'}</span></div>
+      <div class="actions"><button type="button" class="btn" id="retry">Practice again</button>
+      <button type="button" class="btn primary" data-review="0">Review answers ${icon('arrow')}</button></div>
+    </div>
+  </section>
+  ${ranked.length?`<section class="panel result-topics" aria-labelledby="topic-title">
+    <div class="toolbar"><h2 id="topic-title">Topic breakdown</h2>
+      ${missed?`<button type="button" class="btn small" data-result-filter="missed" aria-controls="answer-review">Review missed (${missed}) ${icon('arrow')}</button>`:''}</div>
+    <p class="muted">${missed?'Topics with the most incorrect or skipped questions come first.':'All questions correct. Select a topic to revisit its answers.'}</p>
+    ${ranked.slice(0,4).map(topicRow).join('')}
+    ${ranked.length>4?`<details><summary>${ranked.length-4} more ${ranked.length===5?'topic':'topics'}</summary>${ranked.slice(4).map((r,i)=>topicRow(r,i+4)).join('')}</details>`:''}
+  </section>`:''}
+  <section class="panel stack result-review" id="answer-review" aria-labelledby="answer-title">
+    <div class="toolbar"><h2 id="answer-title" tabindex="-1">Answer review</h2>
+      <small role="status" class="result-tally"></small></div>
+    <div class="result-tools">
+      <label>${icon('search')}<input type="search" aria-label="Search question text or number" placeholder="Find a question or number"></label>
+      <select aria-label="Review filter"><option value="">All questions</option><option value="missed">Incorrect or skipped</option>
+        ${Object.entries(names).map(([key,title])=>`<option value="${key}">${title}</option>`).join('')}</select>
+      <select aria-label="Review topic"><option value="">All topics</option>
+        ${ranked.map((item,i)=>`<option value="${i}">${e(item.domain)}</option>`).join('')}</select>
+      <button type="button" class="btn small" data-reset-review>Reset</button>
+    </div>
+    <div class="review-list"></div>
+  </section>`
+  const filter=root.querySelector('[aria-label="Review filter"]')
+  const topic=root.querySelector('[aria-label="Review topic"]')
+  const search=root.querySelector('input[type=search]')
+  const reset=root.querySelector('[data-reset-review]')
+  function draw(){
+    const f=filter.value,needle=search.value.trim().toLowerCase()
+    const domain=topic.value===''?null:ranked[Number(topic.value)].domain
+    const list=rows.filter(item=>{
+      if(domain!==null&&domain!==item.domain)return false
+      if(f&&!(f==='flagged'?item.flag:f==='missed'?item.status!=='correct':item.status===f))return false
+      return !needle||String(item.index+1)===needle.replace(/^#/,'')||item.search.includes(needle)
+    })
+    reset.disabled=!(f||needle||domain!==null)
+    root.querySelector('.result-tally').textContent=list.length+' of '+qs.length+(qs.length===1?' question':' questions')
+    root.querySelector('.review-list').innerHTML=list.map(({q,status,index,flag,domain})=>{
+      const answer=a.answers[q.id]?.join(', ')||'—'
+      return `<button type="button" class="review result-answer" data-review="${index}">
+        <b class="result-number"><span class="sr-only">Question </span>${index+1}</b>
+        <span class="grow"><small>${flag?icon('flag')+'<span class="sr-only">Flagged · </span>':''}${e(domain)}</small>
+          <span>${e(shortPrompt(q))}</span>
+          <small>${status==='skipped'?'No answer':'Your answer '+e(answer)}${status==='correct'?'':' · Correct answer '+e(q.key.join(', '))}</small></span>
+        ${label(status,names[status])}${icon('chevron')}</button>`
+    }).join('')||'<p class="muted">No matching questions. Try another filter or reset the list.</p>'
+  }
+  draw()
+  topic.onchange=filter.onchange=search.oninput=draw
+  root.querySelector('#retry').onclick=()=>ui.go(a.mode,{courseId:a.courseId,testId:a.testId||(a.mode==='mock'?'mix':null)})
+  root.onclick=ev=>{
+    const b=ev.target.closest('button')
+    if(!b)return
+    const {review,resultFilter,topicReview}=b.dataset
+    if(review!==undefined)return ui.go('quiz',{id:a.id,index:Number(review)})
+    if(b!==reset&&resultFilter===undefined&&topicReview===undefined)return
+    const choice=ranked[topicReview]
+    search.value=''
+    topic.value=topicReview??''
+    filter.value=resultFilter??(choice&&choice.total>choice.correct?'missed':'')
+    draw()
+    if(b===reset)search.focus()
+    else{
+      root.querySelector('#answer-title').focus({preventScroll:true})
+      root.querySelector('#answer-review').scrollIntoView({block:'start'})
+    }
+  }
+}
+

@@ -1,5 +1,7 @@
+@font-face{font-family:Figtree;src:url(./figtree.woff2) format("woff2");font-style:normal;font-weight:300 900;font-display:swap}
+@font-face{font-family:"Bricolage Grotesque";src:url(./bricolage-grotesque.woff2) format("woff2");font-style:normal;font-weight:200 800;font-display:swap}
 @font-face{font-family:DM;src:url(./dm-sans.woff2) format("woff2");font-style:normal;font-weight:100 1000;font-display:swap}
-:root{font-family:DM,"Segoe UI",sans-serif;color-scheme:light;--bg:#f7f8fc;--panel:#fff;--ink:#191f35;--muted:#687087;--line:#e3e6f0;--accent:#5346d9;--soft:#eeecff;--green:#087f69;--red:#bf3d54;--rail:235px;--shadow:0 2px 3px rgba(39,42,85,.023);--radius:17px}
+:root{--copy:Figtree,DM,"Segoe UI",sans-serif;--display:"Bricolage Grotesque",Figtree,DM,"Segoe UI",sans-serif;font-family:var(--copy);color-scheme:light;--bg:#f7f8fc;--panel:#fff;--ink:#191f35;--muted:#687087;--line:#e3e6f0;--accent:#5346d9;--soft:#eeecff;--green:#087f69;--red:#bf3d54;--rail:235px;--shadow:0 2px 3px rgba(39,42,85,.023);--radius:17px}
 :root[data-theme=dark]{color-scheme:dark;--bg:#101321;--panel:#1a2032;--ink:#f2f4ff;--muted:#b2bad1;--line:#323850;--accent:#aaa0ff;--soft:#302c56;--green:#61dbbd;--red:#ff8fa3;--shadow:none}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.48;-webkit-font-smoothing:antialiased}
@@ -11,10 +13,10 @@ a{color:var(--accent)}
 button:disabled{cursor:default;opacity:.53}
 :focus-visible{outline:3px solid #978bff;outline-offset:3px}
 h1,h2,h3,p{margin:0}
-h1,h2,h3{line-height:1.24;letter-spacing:-.035em;overflow-wrap:anywhere}
-h1{font-size:clamp(24px,2.25vw,32px);font-weight:740}
+h1,h2,h3{font-family:var(--display);line-height:1.22;letter-spacing:-.03em;overflow-wrap:anywhere}
+h1{font-size:clamp(26px,2.4vw,35px);font-weight:720}
 h2{font-size:22px;font-weight:720}
-h3{font-size:17px;font-weight:690;letter-spacing:-.023em}
+h3{font-size:17px;font-weight:670;letter-spacing:-.014em}
 p{line-height:1.65}
 small,.muted,.byline{font-size:13px;line-height:1.5;color:var(--muted)}
 b,strong{font-weight:680}
@@ -113,7 +115,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:14px;pa
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}
 .course{position:relative;display:flex;flex-direction:column;gap:16px;padding:20px 21px;transition:box-shadow .16s,border-color .16s,transform .16s}
 .course:hover{box-shadow:0 6px 17px #2328540d;border-color:#b5b1ee;transform:translateY(-2px)}
-.course h3{font-size:17px}
+.course h3{font-size:18px;line-height:1.22;text-wrap:pretty}
 .byline{margin-top:5px;font-size:12.5px;overflow-wrap:anywhere}
 .badge{font-size:26px;font-weight:650}
 .aws{color:#233148;background:#fff3e1;font-size:17px;position:relative;letter-spacing:-1px;padding-bottom:6px}
@@ -199,3 +201,153 @@ dialog::backdrop{background:#10133070;backdrop-filter:blur(3px)}
 @media(max-width:390px){h1{font-size:21px}.hero select{width:100%;flex:auto}.hero .btn{width:100%}.stats .stat-icon{display:none}.review .pill{font-size:11px}.quiz-main>.toolbar .btn{padding-inline:6px}.quiz-main>.toolbar .btn .icon{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
+
+/* Course tracks and in-card exam shortcuts */
+.tracks{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.tracks button{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:630;color:var(--muted);border:1px solid var(--line);padding:7px 12px;border-radius:24px;background:var(--panel);min-height:37px}
+.tracks button span{font-size:11px;font-weight:680;color:var(--muted);background:var(--bg);border-radius:14px;padding:1px 6px}
+.tracks button:hover{color:var(--accent);border-color:var(--accent)}
+.tracks button[aria-pressed=true]{color:white;background:#5145cc;border-color:#5145cc}
+.tracks button[aria-pressed=true] span{color:white;background:#ffffff2b}
+.library .search input[type=search]{width:240px;max-width:100%}
+.badge.gcloud{color:#2a62bf;background:#e9f3ff;font-weight:830;font-size:22px}
+.course .course-meta{flex-wrap:wrap;gap:5px}
+.course .course-meta b{font-variant-numeric:tabular-nums}
+.course .course-foot{border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:10px;margin-bottom:-6px}
+.course-foot small{font-weight:540;font-size:12px}
+.course-exam{position:relative;z-index:1;display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:680;color:var(--accent);border-radius:8px;padding:7px;margin-right:-7px}
+.course-exam:hover{background:var(--soft)}
+.course-exam svg.icon{width:16px;height:16px}
+.cards>p:only-child{grid-column:1/-1;padding:40px 10px;text-align:center}
+@media(max-height:830px){
+  #rail{padding-top:20px;padding-bottom:12px}
+  #rail .nav-label{margin-top:20px;margin-bottom:6px}
+  #rail .nav-link{padding-block:10px;margin:2px 0}
+  #rail .profile{padding-top:12px}
+}
+@media(max-width:660px){
+  .tracks{gap:6px}
+  .tracks button{font-size:12px;padding:6px 10px}
+  .course-foot .course-exam{min-height:40px}
+  .library .search{flex:1 1 165px;min-width:0}
+  .library .search input[type=search]{width:100%}
+  .library .actions{width:100%}
+}
+
+:root[data-font=classic]{--display:DM,"Segoe UI",sans-serif;--copy:DM,"Segoe UI",sans-serif}
+.brand,.entry-logo,.stats strong,.mobile b,.result-ring b{font-family:var(--display)}
+.brand,.entry-logo{letter-spacing:-.045em;font-weight:790}
+.stats strong{letter-spacing:-.035em;font-weight:720}
+.stat-icon svg{stroke-width:1.9}
+.hero h2{font-weight:730;letter-spacing:-.035em;text-wrap:balance}
+.hero p,.guide p,.panel.stack>p{font-size:16px}
+.entry-note h2{text-wrap:balance}
+.prompt{font-size:18px;font-weight:540;letter-spacing:-.006em}
+.prompt p,.explanation p,.choice p{line-height:1.65}
+.choice-body,.feedback .explanation,.option-notes{font-size:16px}
+:root[data-reading=large] .prompt{font-size:21px}
+:root[data-reading=large] :is(.choice-body,.feedback .explanation,.option-notes){font-size:18px}
+:root[data-reading=large] .quiz-main p{line-height:1.75}
+@media(max-width:660px){
+ .library .search input[type=search]{width:100%}
+ .tracks button{min-height:38px}
+ .course h3{font-size:17px}
+ .prompt{font-size:17px}
+}
+/*! Bundled webfont licenses
+Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
+Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
+Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+*/

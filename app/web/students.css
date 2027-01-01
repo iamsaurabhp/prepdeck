@@ -1,0 +1,71 @@
+.student-intro{
+  background:linear-gradient(103deg,var(--soft),var(--panel) 85%);
+  border-color:color-mix(in srgb,var(--accent) 16%,var(--line))
+}
+.student-intro>.row{flex:1 1 320px;gap:16px}
+.student-intro .stat-icon{background:var(--panel);color:var(--accent);width:48px;height:48px}
+.student-intro .icon:not(.btn .icon){width:24px;height:24px}
+.student-intro p{margin-top:5px;color:var(--ink);max-width:64ch;font-size:14px}
+.student-directory{gap:20px}
+.student-directory .empty{min-height:220px;border:1px dashed var(--line);border-radius:13px}
+.student-directory .empty .avatar{height:48px;width:48px}
+.student-directory .empty svg{width:24px;height:24px}
+.student-directory .empty p{max-width:42ch}
+.student-row{padding:19px 0;display:grid;gap:14px;border-top:1px solid var(--line)}
+.student-row:last-child{padding-bottom:0}
+.student-summary{display:grid;grid-template-columns:1fr minmax(260px,38%);gap:18px;align-items:center}
+.student-summary>.row{gap:14px}
+.student-summary h3{font-weight:720}
+.student-summary .grow>.row{gap:8px;margin-bottom:3px}
+.student-summary .student-state{padding:4px 8px;font-size:12px}
+.student-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}
+.student-metrics div{width:100%;text-align:center;border-left:1px solid var(--line)}
+.student-metrics b{display:block;font-size:17px;letter-spacing:-.02em}
+.student-row .actions{padding-left:53px;gap:8px}
+.student-row .student-suspend{color:var(--red)}
+.student-row .student-suspend:hover:not(:disabled){color:var(--red);background:color-mix(in srgb,var(--red) 8%,var(--panel));border-color:var(--red)}
+dialog:has(.student-dialog){width:min(660px,94vw);padding:clamp(16px,3vw,26px)}
+dialog:has(.student-compact){width:min(490px,94vw)}
+.student-dialog{gap:16px;overflow-wrap:anywhere}
+.student-dialog .muted:empty,.student-dialog [role=alert]:empty{display:none}
+.student-dialog .student-picker{gap:10px}
+.student-picker .checkbox{font-size:13px;font-weight:600;cursor:pointer;gap:7px}
+.student-picker .search.grow{flex:1 1 208px}
+.student-picker .search input[type=search]{width:100%}
+.student-picker .pill{font-variant-numeric:tabular-nums}
+.student-courses{
+  overflow-y:auto;overscroll-behavior:contain;max-height:clamp(150px,34dvh,370px);
+  border:1px solid var(--line);border-radius:12px;scroll-padding-block:6px
+}
+.student-courses .muted{padding:18px;text-align:center}
+.student-course{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;cursor:pointer;font-size:14px}
+.student-course+.student-course{border-top:1px solid var(--line)}
+.student-course input[type=checkbox]{margin:2px 0}
+.student-course small{display:block;margin-top:3px}
+.student-course:hover{background:var(--bg)}
+.student-course:has(:checked){background:var(--soft)}
+.student-course:has(:checked) small{color:var(--ink)}
+.student-course:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.student-tests .list-row{gap:10px}
+.student-tests .pill{white-space:nowrap}
+.student-dialog input[readonly]{font-family:Consolas,monospace}
+@media(max-width:720px),(min-width:821px) and (max-width:960px){
+  .student-summary{grid-template-columns:1fr;gap:13px}
+  .student-metrics{border-radius:12px;padding:10px 0;background:var(--bg)}
+  .student-metrics div:first-child{border:0}
+  .student-metrics small{font-size:12px}
+  .student-row .actions{padding-left:0}
+  .student-row .btn,.student-dialog .btn{min-height:40px}
+}
+@media(max-width:520px){
+  .student-intro .stat-icon{display:none}
+  .student-intro>.btn,.student-directory>.toolbar>.actions{width:100%;justify-content:center}
+  .student-directory>.toolbar>.actions{justify-content:space-between}
+  .student-row .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .student-row .btn.small{font-size:13px}
+  .student-dialog .actions .btn{flex:auto}
+  .student-picker .search.grow{flex-basis:100%}
+  .student-dialog .field input,.student-dialog .search input[type=search]{font-size:16px}
+  .student-course{padding:11px;gap:10px}
+  .student-dialog{gap:13px}
+}

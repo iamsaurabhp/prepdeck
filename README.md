@@ -1,0 +1,17 @@
+# Prepdeck
+
+[Open Prepdeck](https://iamsaurabhp.github.io/prepdeck/) · [Student sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#student)
+
+Prepdeck combines timed mock exams, focused practice, answer reviews and topic analytics. The administrator invites students, assigns courses and can review scores. Students manage their own study sessions and bookmarks.
+
+## Project layout
+
+The repository root serves the public GitHub Pages interface. The [app](app/) directory contains the editable project, including the Rust and Leptos interface, JavaScript modules, Cloudflare Worker, D1 migrations, local SQLite launcher, tests and build scripts. Start with the [app guide](app/README.md) or [deployment guide](app/DEPLOY.md).
+
+The private course bank, user records, account configuration and credentials are excluded. You need your own compatible study material and Cloudflare configuration to run an independent installation.
+
+## Local development
+
+Run `npm ci` and `npm test` in `app/` with Node.js 24 or later. Build the public interface with `npm run build:pages -- --api https://YOUR-WORKER.workers.dev` and copy the generated files from `app/.local/pages/` to the repository root. The private Worker build in `app/dist/` must stay out of Git.
+
+The interface bundles [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Figtree](https://github.com/erikdkennedy/figtree) and DM Sans. See [font licenses](app/FONT-LICENSE.txt).

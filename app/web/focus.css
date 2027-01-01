@@ -1,0 +1,55 @@
+/* Keep the timer and exit actions available even on a long explanation. */
+.quiz-focus #rail,.quiz-focus #scrim,.quiz-focus .container>.mobile,
+.quiz-focus .container>header:not(:has(#sync .bad,#sync[data-action="login"])),
+.quiz-focus .date{display:none}
+.quiz-focus main{margin:0}
+.quiz-focus .container{max-width:850px}
+.quiz-focus .container>header{position:static;padding:12px 0 0}
+.quiz-focus .quiz-grid{grid-template-columns:minmax(0,1fr)}
+.quiz-focus .quiz-head{
+  position:sticky;top:0;z-index:5;background:var(--bg);padding:16px 0 18px;
+  border:none;gap:10px
+}
+.quiz-focus .quiz-head .bar{position:absolute;inset:auto 0 0;height:4px}
+.quiz-head .time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.quiz-head .row b{overflow-wrap:anywhere}
+.quiz-focus .quiz-head [data-q="focus"]{background:var(--soft);border-color:transparent;color:var(--accent)}
+.quiz-focus .quiz-head kbd{
+  padding:1px 5px;border-radius:5px;font:inherit;font-size:11px;background:var(--panel)
+}
+.quiz-focus .quiz-main{padding:clamp(16px,4vw,38px)}
+.quiz-focus .quiz-main :is(button,.feedback){scroll-margin-block:94px 20px}
+.quiz-focus .question-position{min-height:38px}
+.quiz-focus .question-position:hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.quiz-focus .question-position .icon{transform:rotate(90deg);width:16px;height:16px}
+.focus-map{width:min(540px,92vw)}
+.focus-map .qnums{grid-template-columns:repeat(auto-fill,minmax(40px,1fr));max-height:50dvh}
+.focus-map .qnums button{min-height:40px}
+.focus-map .qnums .here{outline-offset:0}
+.focus-map .qnums button:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+@media(max-width:760px){
+  .quiz-focus .quiz-head .row b,.quiz-focus .quiz-head kbd{display:none}
+  .quiz-focus .quiz-head{padding:10px 0 14px;gap:6px}
+  .quiz-focus .quiz-head .actions{gap:6px}
+  .quiz-focus .quiz-head .btn{min-height:40px}
+  .quiz-focus .quiz-main :is(button,.feedback){scroll-margin-top:78px}
+}
+@media(max-width:525px){
+  .quiz-focus main{padding-inline:12px}
+  .quiz-focus .quiz-head .btn.ghost{min-width:40px;border-color:var(--line);background:var(--panel)}
+  .quiz-focus .quiz-head .btn.ghost span{
+    position:absolute;overflow:hidden;clip:rect(0,0,0,0);width:1px;height:1px;white-space:nowrap
+  }
+  .quiz-focus .quiz-head .time{gap:5px}
+  .quiz-focus .quiz-main{padding:13px}
+  .quiz-focus .quiz-main>.toolbar .btn{min-height:40px}
+  .focus-map .toolbar{gap:8px}
+  .focus-map .toolbar .actions{flex-grow:1;justify-content:space-between}
+}
+@media(max-width:380px){
+  .quiz-focus .quiz-head .time .icon,.quiz-focus [data-q="focus"] .icon{display:none}
+  .quiz-focus .question-position{gap:3px;padding-inline:7px}
+}
+@media(max-height:380px){
+  .quiz-focus .quiz-head{position:relative}
+}

@@ -48,6 +48,8 @@ function restorePending() {
     }catch{change('An incomplete browser draft was skipped. Saved records are unaffected.')}
   }
   for(const r of items) {
+    if(store.session.user.role==='student' && (!['attempt','settings','bookmark'].includes(r.kind)
+       || (r.kind==='attempt'&&!store.session.user.courseIds.includes(r.value?.courseId))))continue
     const key=r.kind+'/'+r.id, server=store.rows.get(key)
     if(server && JSON.stringify(server.value)===JSON.stringify(r.value)) {
       localStorage.removeItem(prefix+key)
@@ -64,6 +66,9 @@ export async function init() {
   conflictPrefix='prepdeck:conflicts:'+scope
   const [cat,state]=await Promise.all([json('/bank/catalog.json'),readState()])
   store.catalog=cat
+  if(store.session.user.role==='student'){
+    for(const r of cat.sharedRecords||[])if(r.kind==='question')store.rows.set('question/'+r.id,r)
+  }
   for(const r of state.records) store.rows.set(r.kind+'/'+r.id,r)
   stateTag=state.tag
   try{restorePending();await flush()} catch(err){change(err.message)}
