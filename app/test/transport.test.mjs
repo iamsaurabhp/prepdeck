@@ -122,7 +122,13 @@ test('ticket exchange is one-time, bound to the verifier and scoped to the app a
   h.browser.PREPDECK_API = server
   const before = h.results.length
   await signOut()
-  assert.equal(h.results.length, before)
+  assert.equal(h.results.length, before + 1)
+  const logout = h.results.at(-1)
+  assert.equal(logout.url, server + '/auth/logout')
+  assert.equal(logout.init.method, 'POST')
+  assert.equal(logout.init.credentials, 'omit')
+  assert.equal(logout.init.redirect, 'error')
+  assert.equal(logout.init.headers.get('Authorization'), 'Bearer ' + token)
   assert.equal(h.values.size, 0)
   assert.deepEqual(h.redirects.at(-1), ['replace', pages])
 })

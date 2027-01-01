@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { openDatabase } from '../scripts/d1-local.mjs'
 
 // Run against the real router with a stand-in API. No D1 instance, live OAuth app or network.
 const workerURL = new URL('../src/worker.js', import.meta.url)
@@ -26,7 +27,9 @@ const cookie = (response, name) => response.headers.getSetCookie().find(c => c.s
 const pair = item => item.split(';')[0]
 const signed = token => ({ headers: { Cookie: token } })
 
-function setup() {
+function setup(t) {
+  const db = openDatabase(':memory:')
+  t.after(() => db.close())
   return {
     GITHUB_CLIENT_ID: 'example-client',
     GITHUB_CLIENT_SECRET: randomBytes(24).toString('hex'),
@@ -39,7 +42,7 @@ function setup() {
           { headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public' } })
       }
     },
-    DB: { call: (req, id) => Response.json({ owner: id, method: req.method }) }
+    DB: { ...db, call: (req, id) => Response.json({ owner: id, method: req.method }) }
   }
 }
 
@@ -99,8 +102,8 @@ test('deployment routes all asset requests through the Worker and binds D1', asy
   assert.equal(config.d1_databases[0].binding, 'DB')
 })
 
-test('static UI is public, while unconfigured or anonymous requests cannot read questions or progress', async () => {
-  const env = setup()
+test('static UI is public, while unconfigured or anonymous requests cannot read questions or progress', async t => {
+  const env = setup(t)
   for (const path of ['/', '/app.js', '/style.css', '/font.woff2', '/favicon.svg', '/icon.png']) {
     const result = await issue(env, path)
     assert.equal(await result.text(), path)
@@ -124,7 +127,7 @@ test('static UI is public, while unconfigured or anonymous requests cannot read 
 })
 
 test('OAuth state is browser-bound and expires, and invalid callbacks never contact GitHub', async t => {
-  const env = setup()
+  const env = setup(t)
   const mock = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected fetch') })
   const a = await flow(env)
   const b = await flow(env)
@@ -142,7 +145,7 @@ test('OAuth state is browser-bound and expires, and invalid callbacks never cont
 })
 
 test('owner ID controls access even if the provider returns an identical login', async t => {
-  const env = setup()
+  const env = setup(t)
   for (const [profile, reason] of [[{ ...owner, id: owner.id + 1 }, 'owner'], [null, 'provider']]) {
     const result = await authorize(t, env, profile)
     assert.equal(result.headers.get('Location'), origin + '/?auth=' + reason)
@@ -151,11 +154,11 @@ test('owner ID controls access even if the provider returns an identical login',
 })
 
 test('one authorized account can read approved assets and API, session must be valid for this host and owner', async t => {
-  const env = setup()
+  const env = setup(t)
   const result = await authorize(t, env)
   assert.equal(result.headers.get('Location'), origin + '/')
   const item = cookie(result, 'session')
-  assert.match(item, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800$/)
+  assert.match(item, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=14400$/)
   const token = pair(item)
   const opts = signed(token)
   assert.deepEqual(await (await issue(env, '/api/session', opts)).json(),
@@ -176,13 +179,13 @@ test('one authorized account can read approved assets and API, session must be v
   assert.equal((await issue(env, protectedPath, signed(token + 'x'))).status, 401)
   assert.equal((await issue({ ...env, GITHUB_OWNER_ID: '2' }, protectedPath, opts)).status, 401)
   assert.equal((await worker.fetch(new Request(foreign + protectedPath, opts), env)).status, 401)
-  const later = Date.now() + 604801000
+  const later = Date.now() + 14401000
   t.mock.method(Date, 'now', () => later)
   assert.equal((await issue(env, protectedPath, opts)).status, 401)
 })
 
 test('only same-origin mutations and logout are accepted, and both cookies clear', async t => {
-  const env = setup()
+  const env = setup(t)
   const token = pair(cookie(await authorize(t, env), 'session'))
   assert.equal((await issue(env, '/auth/logout', signed(token))).status, 405)
   for (const path of ['/api/attempts', '/auth/logout']) {
@@ -192,6 +195,7 @@ test('only same-origin mutations and logout are accepted, and both cookies clear
   }
   const out = await issue(env, '/auth/logout', { method: 'POST', headers: { Origin: origin, Cookie: token } })
   assert.deepEqual(await out.json(), { ok: true })
+  assert.equal((await issue(env, '/bank/catalog.json', signed(token))).status, 401)
   for (const k of ['session', 'oauth']) assert.match(cookie(out, k), /Max-Age=0$/)
   assert.equal((await worker.fetch(new Request('http://quiz.example/'), env)).status, 400)
   assert.equal((await issue({ ...env, APP_ORIGIN: foreign }, '/auth/login')).status, 403)

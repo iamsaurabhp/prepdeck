@@ -79,6 +79,9 @@ async function setup(t) {
       assert.equal(req.headers.has('Cookie'), false)
       const path = new URL(req.url).pathname
       if (path === '/bank/catalog.json') return Response.json({ schemaVersion:1, courses })
+      if (path === '/bank/grading/alpha.json') return Response.json({
+        courseId:'alpha', questions:{ [question.id]:['alpha-01', question.domain, question.key, ['A','B']] }
+      })
       if (path === '/bank/questions/alpha/01.json') return Response.json({ questions:[question] })
       if (path === '/bank/solutions/alpha/01.json') return Response.json({ solutions:[{ questionId:question.id }] })
       return new Response(null, {status:404})

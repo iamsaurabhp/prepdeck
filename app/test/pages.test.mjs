@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
+import { createHash } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -62,15 +64,19 @@ function fixture(t) {
   return { root, output, write, run, build: (...args) => run('build-pages', ...args) }
 }
 
-test('Pages output contains only public files and a fresh normalized client origin', t => {
+test('Pages uses a fixed, integrity-checked launcher without credentials or direct data access', t => {
   const { output, build, write } = fixture(t)
   build('--api', 'https://API.Example.ORG:443/')
   const config = () => readFileSync(join(output, 'client-config.js'), 'utf8')
-  assert.equal(config(), "window.PREPDECK_API = 'https://api.example.org';\n")
+  const html = readFileSync(join(output, 'index.html'), 'utf8')
+  const digest = createHash('sha256').update(config()).digest('base64')
+  assert.ok(html.includes('integrity="sha256-' + digest + '"'))
+  assert.ok(html.includes("script-src 'sha256-" + digest + "'"))
+  assert.ok(html.includes("connect-src 'none'"))
+  assert.ok(html.includes('href="https://api.example.org/#owner"'))
+  assert.doesNotMatch(html, /app\.js|<form|<input/)
   assert.deepEqual(readdirSync(output).sort(), expected)
   for (const f of expected) assert.ok(!readFileSync(join(output, f)).includes('private marker'))
-  assert.match(readFileSync(join(output, 'index.html'), 'utf8'), /src="\.\/app\.js"/)
-  assert.ok(readFileSync(join(output,'index.html'),'utf8').includes("connect-src 'self' https://api.example.org;"))
   assert.deepEqual(readFileSync(join(output, 'prepdeck_bg.wasm')), wasm)
   write('.local/pages/stale.js', 'private marker')
   build('--demo')
@@ -93,7 +99,25 @@ test('the public config refuses HTTP, credentials and disguised path, query or f
   for (const value of invalid) assert.throws(() => build('--api', value), /HTTPS origin/)
   assert.throws(() => build(), /Supply --api/)
   assert.throws(() => build('--api', 'https://example.org', '--demo'), /Supply --api/)
-  assert.equal(readFileSync(join(output, 'client-config.js'), 'utf8'), "window.PREPDECK_API = 'https://api.example.org:8443';\n")
+  assert.ok(readFileSync(join(output, 'index.html'), 'utf8').includes('https://api.example.org:8443/#student'))
+})
+
+test('Pages forwards only known screens and never sends URL data to the sign-in site', t => {
+  const { output, build } = fixture(t)
+  build('--api','https://api.example.org')
+  const script = readFileSync(join(output,'client-config.js'),'utf8')
+  for (const hash of ['','#student','#owner','#students','#admin','#invite=invalid','#ticket=invalid','#random']) {
+    const window = {}
+    window.top = window
+    const removed = []
+    const location = { href:'https://owner.example.org/prepdeck/?legacy=1' + hash, hash,
+      replace(next){ this.destination = next } }
+    runInNewContext(script,{ window, location, URL, sessionStorage:{ removeItem:key=>removed.push(key) } })
+    const expected = ['#student','#students','#admin'].includes(hash) ? hash : '#owner'
+    assert.equal(location.destination, 'https://api.example.org/' + expected)
+    assert.deepEqual(removed, ['token','verifier'].map(key =>
+      'prepdeck:auth:https://api.example.org:https://owner.example.org/prepdeck/:' + key))
+  }
 })
 
 async function privatePort() {
