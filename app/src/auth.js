@@ -4,8 +4,7 @@ import { issueTicket, redeemTicket } from './pages.js'
 const SESSION = '__Host-quiz_session'
 const FLOW = '__Host-quiz_oauth'
 const PAGES = 'quiz-pages-v1'
-const PAGES_SECONDS = 4 * 60 * 60
-const SESSION_SECONDS = 7 * 24 * 60 * 60
+const SESSION_SECONDS = 4 * 60 * 60
 const FLOW_SECONDS = 10 * 60
 const utf8 = new TextEncoder()
 const now = () => Math.floor(Date.now() / 1000)
@@ -37,12 +36,28 @@ function cookie(name, value, seconds) {
   return name + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + seconds
 }
 
-async function sign(env, origin, name, claims, seconds) {
+async function sign(env, origin, name, claims, exp) {
   const payload = encode(utf8.encode(JSON.stringify({
-    ...claims, origin, name, exp: now() + seconds
+    ...claims, origin, name, exp
   })))
   const mac = await crypto.subtle.sign('HMAC', await key(env), utf8.encode(payload))
   return payload + '.' + encode(mac)
+}
+
+const digest = async token => encode(await crypto.subtle.digest('SHA-256', utf8.encode(token)))
+
+// Independent sessions even for simultaneous logins. Only successful logins
+// prune old rows, with an indexed bound on work. Reading a session never writes.
+async function issueSession(env, origin, name, claims) {
+  const issued = now()
+  const expires = issued + SESSION_SECONDS
+  const token = await sign(env, origin, name, { ...claims, nonce: random() }, expires)
+  await env.DB.prepare(`DELETE FROM auth_sessions WHERE digest IN
+    (SELECT digest FROM auth_sessions WHERE expires_at <= ? ORDER BY expires_at LIMIT 16)`)
+    .bind(issued).run()
+  await env.DB.prepare('INSERT INTO auth_sessions(digest,expires_at) VALUES(?,?)')
+    .bind(await digest(token), expires).run()
+  return token
 }
 
 function readCookie(request, name) {
@@ -66,6 +81,10 @@ async function verify(request, env, name) {
     const claims = JSON.parse(new TextDecoder().decode(decode(payload)))
     if (claims.name !== name || claims.origin !== new URL(request.url).origin
         || !Number.isSafeInteger(claims.exp) || claims.exp <= now()) return null
+    if (name !== FLOW) {
+      if (!claims.nonce) return null
+      claims.digest = await digest(token)
+    }
     return claims
   } catch {
     return null
@@ -74,48 +93,56 @@ async function verify(request, env, name) {
 
 async function ownerClaims(env, pages, claims) {
   if (!claims || claims.role || claims.id !== String(env.GITHUB_OWNER_ID) || (pages && pages.href !== claims.pages)) return null
+  let sql = 'SELECT 1 FROM auth_sessions WHERE digest=? AND expires_at>?'
+  const params = [claims.digest, now()]
   if (claims.credential !== undefined) {
-    const current = await env.DB.prepare('SELECT revision FROM admin_login WHERE user_id = ?')
-      .bind(claims.id).first()
-    if (!current || current.revision !== claims.credential) return null
+    sql += ' AND EXISTS(SELECT 1 FROM admin_login WHERE user_id=? AND revision=?)'
+    params.push(claims.id, claims.credential)
   }
-  return claims
+  return await env.DB.prepare(sql).bind(...params).first() ? claims : null
 }
 
 export async function sessionClaims(request, env, pages) {
   return ownerClaims(env, pages, await verify(request, env, pages ? PAGES : SESSION))
 }
 
-export async function session(request, env, pages) {
+export async function sessionInfo(request, env, pages) {
   const decoded = await verify(request, env, pages ? PAGES : SESSION)
   if (decoded?.role === 'student') {
     if (pages || !decoded.credential || decoded.owner !== String(env.GITHUB_OWNER_ID)) return null
     const row = await env.DB.prepare(`SELECT id, username, course_ids FROM students
-      WHERE id=? AND owner_id=? AND revision=? AND active=1 AND verifier IS NOT NULL`)
-      .bind(decoded.id, decoded.owner, decoded.credential).first()
-    return row ? { id: row.id, login: row.username, role: 'student', courseIds: JSON.parse(row.course_ids) } : null
+      WHERE id=? AND owner_id=? AND revision=? AND active=1 AND verifier IS NOT NULL
+      AND EXISTS(SELECT 1 FROM auth_sessions WHERE digest=? AND expires_at>?)`)
+      .bind(decoded.id, decoded.owner, decoded.credential, decoded.digest, now()).first()
+    if (!row) return null
+    const user = { id: row.id, login: row.username, role: 'student', courseIds: JSON.parse(row.course_ids) }
+    return { user, expiresAt: decoded.exp * 1000 }
   }
   const claims = await ownerClaims(env, pages, decoded)
   if (!claims) return null
-  return { id: claims.id, login: claims.login }
+  return { user: { id: claims.id, login: claims.login }, expiresAt: claims.exp * 1000 }
+}
+
+export async function session(request, env, pages) {
+  return (await sessionInfo(request, env, pages))?.user ?? null
 }
 
 // The database is authoritative for access. A student never carries grants in a token.
 export async function studentSession(env, origin, id, revision) {
   const identity = { id, owner: String(env.GITHUB_OWNER_ID), role: 'student', credential: revision }
-  const signed = await sign(env, origin, SESSION, identity, PAGES_SECONDS)
-  return Response.json({ ok: true }, { headers: { 'Set-Cookie': cookie(SESSION, signed, PAGES_SECONDS) } })
+  const signed = await issueSession(env, origin, SESSION, identity)
+  return Response.json({ ok: true }, { headers: { 'Set-Cookie': cookie(SESSION, signed, SESSION_SECONDS) } })
 }
 
 // Admin sessions share the GitHub owner's profile but never confer GitHub verification.
 export async function adminSession(env, origin, pages, login, credential) {
   const identity = { id: String(env.GITHUB_OWNER_ID), login, credential }
   if (pages) {
-    const token = await sign(env, origin, PAGES, { ...identity, pages: pages.href }, PAGES_SECONDS)
+    const token = await issueSession(env, origin, PAGES, { ...identity, pages: pages.href })
     return Response.json({ token })
   }
-  const signed = await sign(env, origin, SESSION, identity, PAGES_SECONDS)
-  return Response.json({ ok: true }, { headers: { 'Set-Cookie': cookie(SESSION, signed, PAGES_SECONDS) } })
+  const signed = await issueSession(env, origin, SESSION, identity)
+  return Response.json({ ok: true }, { headers: { 'Set-Cookie': cookie(SESSION, signed, SESSION_SECONDS) } })
 }
 
 export async function exchange(request, env, origin, pages) {
@@ -123,7 +150,7 @@ export async function exchange(request, env, origin, pages) {
   if (!identity || identity.id !== String(env.GITHUB_OWNER_ID)) {
     return Response.json({ error: 'The sign-in link is invalid or expired. Sign in again.' }, { status: 401 })
   }
-  const token = await sign(env, origin, PAGES, { ...identity, githubAt: now(), pages: pages.href }, PAGES_SECONDS)
+  const token = await issueSession(env, origin, PAGES, { ...identity, githubAt: now(), pages: pages.href })
   return Response.json({ token })
 }
 
@@ -144,7 +171,7 @@ export async function login(env, url, pages = null) {
     state, code_challenge: challenge, code_challenge_method: 'S256',
     scope: '', allow_signup: 'false'
   })
-  const signed = await sign(env, url.origin, FLOW, { state, verifier, pages }, FLOW_SECONDS)
+  const signed = await sign(env, url.origin, FLOW, { state, verifier, pages }, now() + FLOW_SECONDS)
   return redirect(authorize.href, [cookie(FLOW, signed, FLOW_SECONDS)])
 }
 
@@ -197,7 +224,7 @@ export async function callback(request, env, url, target) {
       const location = await issueTicket(env, url.origin, pages, flow.pages.challenge, identity)
       return redirect(location, [clearFlow])
     }
-    const signed = await sign(env, url.origin, SESSION, { ...identity, githubAt: now() }, SESSION_SECONDS)
+    const signed = await issueSession(env, url.origin, SESSION, { ...identity, githubAt: now() })
     return redirect(url.origin + '/', [clearFlow, cookie(SESSION, signed, SESSION_SECONDS)])
   } catch {
     // Do not reflect a provider response, auth code or token into a browser error.
@@ -205,9 +232,27 @@ export async function callback(request, env, url, target) {
   }
 }
 
-export function logout() {
-  const response = Response.json({ ok: true })
-  response.headers.append('Set-Cookie', cookie(SESSION, '', 0))
-  response.headers.append('Set-Cookie', cookie(FLOW, '', 0))
+export async function logout(request, env, pages) {
+  if (pages && !request.headers.has('Authorization')) {
+    return Response.json({ error: 'Use the current sign-in token.' }, { status: 403 })
+  }
+  const claims = await verify(request, env, pages ? PAGES : SESSION)
+  const expected = request.headers.get('X-Prepdeck-User')
+  if (claims && expected !== null && expected !== claims.id) {
+    return Response.json({ error: 'Account changed. Reload this tab.' }, { status: 409 })
+  }
+  let response = Response.json({ ok: true })
+  if (claims && (!pages || claims.pages === pages.href)) {
+    try {
+      await env.DB.prepare('DELETE FROM auth_sessions WHERE digest=?').bind(claims.digest).run()
+    } catch {
+      // Clear the local cookie even if revocation could not be confirmed.
+      response = Response.json({ error: 'Session revocation could not be confirmed.' }, { status: 503 })
+    }
+  }
+  if (!pages) {
+    response.headers.append('Set-Cookie', cookie(SESSION, '', 0))
+    response.headers.append('Set-Cookie', cookie(FLOW, '', 0))
+  }
   return response
 }

@@ -1,4 +1,5 @@
 // Used by both the Worker and the local server, after authentication.
+import { verifyAttempt } from './grading.js'
 const KINDS = new Set(['attempt', 'settings', 'bookmark', 'course', 'test',
   'question', 'revision', 'image', 'archive', 'profile'])
 const VERSIONED = new Set(['question', 'test', 'course'])
@@ -123,7 +124,8 @@ function validateStudent(student, kind, id, value) {
   } else if (value.finishedAt !== null) bad()
 }
 
-async function putRecord(request, db, owner, kind, id, student) {
+async function putRecord(request, env, owner, kind, id, student) {
+  const db = env.DB
   if (mime(request) !== 'application/json') throw new InputError(415, 'Expected application/json.')
   // Allow room for the envelope in addition to the value.
   const bytes = await boundedBody(request, VALUE_BYTES + 4096)
@@ -139,6 +141,17 @@ async function putRecord(request, db, owner, kind, id, student) {
     throw new InputError(400, 'Supply a nonnegative version and an object or null value.')
   }
   if (student) validateStudent(student, kind, id, value)
+  if (student && kind === 'attempt') {
+    const existing = version === 0 ? null : await db.prepare(
+      'SELECT ' + COLUMNS + ' FROM app_records WHERE user_id=? AND kind=? AND id=?'
+    ).bind(owner, kind, id).first()
+    if (version && existing?.version !== version) {
+      return json({ error: 'This record changed. Reload the latest version before saving.', record: record(existing) }, 409)
+    }
+    if (!(await verifyAttempt(env, new URL(request.url).origin, student, value, record(existing)?.value))) {
+      throw new InputError(400, 'This attempt does not match the assigned questions or answers. Reload and try again.')
+    }
+  }
   const payload = value === null ? null : JSON.stringify(value)
   if (payload !== null && new TextEncoder().encode(payload).byteLength > VALUE_BYTES) {
     throw new InputError(413, 'Record values must fit within 1 MiB.')
@@ -240,7 +253,7 @@ export async function api(request, env, userId, student = null) {
     }
     if (action === 'state') {
       if (request.method !== 'PUT') return methodError('PUT')
-      return await putRecord(request, db, owner, kind, id, student)
+      return await putRecord(request, env, owner, kind, id, student)
     }
     if (!VERSIONED.has(kind)) throw new InputError(400, 'No version history for this record kind.')
     if (request.method !== 'GET') return methodError('GET')

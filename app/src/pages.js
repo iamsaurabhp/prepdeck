@@ -1,5 +1,6 @@
 // A separately hosted Pages client is opt-in. Never derive the redirect from a request.
 export function pagesTarget(env, origin) {
+  if (env.PREPDECK_DIRECT_ONLY === 'true') return null
   if (typeof env.PAGES_URL !== 'string' || !env.PAGES_URL) return null
   try {
     const target = new URL(env.PAGES_URL)
@@ -14,13 +15,14 @@ export function pagesTarget(env, origin) {
 // Only these endpoints are exposed to the Pages origin. OAuth routes are navigations.
 export function pagesClient(request, url, target) {
   return target && request.headers.get('Origin') === target.origin
-    && /^\/(?:api\/|bank\/|auth\/exchange$)/.test(url.pathname) ? target : null
+    && /^\/(?:api\/|bank\/|auth\/(?:exchange|logout)$)/.test(url.pathname) ? target : null
 }
 
 export function allowPages(headers, target) {
   headers.set('Access-Control-Allow-Origin', target.origin)
   headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match')
-  headers.set('Access-Control-Expose-Headers', 'ETag')
+  headers.set('Access-Control-Expose-Headers', headers.has('X-Prepdeck-Session-Expires')
+    ? 'ETag, X-Prepdeck-Session-Expires' : 'ETag')
   headers.set('Access-Control-Allow-Methods', 'GET, HEAD, PUT, POST, OPTIONS')
   headers.append('Vary', 'Origin')
   // No Access-Control-Allow-Credentials. The Pages client uses a limited bearer.

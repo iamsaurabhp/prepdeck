@@ -2,7 +2,7 @@ import { api } from './api.js'
 import { admin } from './admin.js'
 import { classroom, studentAuth } from './students.js'
 import { studentBank, studentShared } from './sharing.js'
-import { callback, configured, exchange, login, logout, session } from './auth.js'
+import { callback, configured, exchange, login, logout, session, sessionInfo } from './auth.js'
 import { allowPages, pagesChallenge, pagesClient, pagesTarget, preflight } from './pages.js'
 
 const PUBLIC = /^\/(?:index\.html|[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:js|css|svg|webmanifest|woff2|png|wasm))?$/
@@ -86,7 +86,7 @@ async function route(request, env, url, target, client) {
   if (path !== '/auth/callback' && !start && !client && !sameOrigin(request, url, !read)) {
     return problem(403, 'A same-origin request is required.')
   }
-  if (path === '/auth/logout') return method === 'POST' ? logout() : wrongMethod()
+  if (path === '/auth/logout') return method === 'POST' ? logout(request, env, client) : wrongMethod()
   if (path.startsWith('/api/student/')) {
     if (!configured(env)) return problem(503, 'Sign-in is unavailable.')
     if (client) return problem(403, 'Open the private study site to sign in as a student.')
@@ -103,7 +103,9 @@ async function route(request, env, url, target, client) {
   }
   if (path === '/api/session') {
     if (method !== 'GET') return wrongMethod()
-    return Response.json({ user: await session(request, env, client), local: false, configured: configured(env) })
+    const info = await sessionInfo(request, env, client)
+    const headers = info ? { 'X-Prepdeck-Session-Expires': String(info.expiresAt) } : {}
+    return Response.json({ user: info?.user ?? null, local: false, configured: configured(env) }, { headers })
   }
   const bank = path.startsWith('/bank/')
   if (!bank && !path.startsWith('/api/')) return problem(404, 'Not found.')
