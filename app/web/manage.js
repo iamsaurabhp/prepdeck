@@ -32,13 +32,29 @@ async function commit(ui, kind, data, expected, message, created = false) {
   await ui.rerender()
 }
 
+// A save owns its modal until it resolves. Otherwise a late response can
+// accidentally close the next editor, including any new unsaved work.
+function bindEditor(dialog, content) {
+  dialog.setAttribute('aria-labelledby', 'editor-heading')
+  const guard = event => { if (content.inert) event.preventDefault() }
+  dialog.addEventListener('cancel', guard)
+  dialog.addEventListener('close', () => {
+    dialog.removeEventListener('cancel', guard)
+    if (dialog.contains(content)) {
+      dialog.removeAttribute('aria-labelledby')
+      content.remove()
+    }
+  }, {once:true})
+}
+
 function formDialog(ui, title, fields, action, onSave) {
   const dialog = ui.modal('<form class="stack manage-dialog">' +
-    '<h2>' + ui.e(title) + '</h2>' + fields +
+    '<h2 id="editor-heading">' + ui.e(title) + '</h2>' + fields +
     '<p role="alert" hidden></p><div class="actions">' +
     '<button type="button" class="btn ghost" data-cancel>Cancel</button>' +
     '<button type="submit" class="btn primary">' + action + '</button></div></form>')
   const form = dialog.querySelector('form.manage-dialog')
+  bindEditor(dialog, form)
   form.querySelector('[data-cancel]').onclick = () => ui.close()
   const error = form.querySelector('[role="alert"]')
   form.onsubmit = async event => {
@@ -47,13 +63,17 @@ function formDialog(ui, title, fields, action, onSave) {
     const submit = form.querySelector('[type="submit"]')
     const restore = busyButton(submit, 'Saving…')
     form.dataset.busy = 'true'
+    form.inert = true
     error.hidden = true
     try { await onSave(new FormData(form)) }
     catch (err) {
+      form.inert = false
       error.textContent = err.message
       error.hidden = false
-      error.scrollIntoView({ block: 'nearest' })
+      error.tabIndex = -1
+      error.focus()
     } finally {
+      form.inert = false
       restore()
       delete form.dataset.busy
     }
@@ -105,7 +125,7 @@ const nonempty = blocks => blocks.filter(b => b.text.trim() || b.images?.length)
 function blockEditor(node, label, blocks, ui, canUpload = false) {
   const { e, icon } = ui
   const form = node.closest('form')
-  function paint() {
+  function paint(focusIndex) {
     node.innerHTML = blocks.map((b, i) => {
       const title = e(label + (blocks.length === 1 ? '' : ' · ' + (i + 1)))
       return '<div class="manage-block" data-idx="' + i + '">' +
@@ -133,19 +153,19 @@ function blockEditor(node, label, blocks, ui, canUpload = false) {
         button.onclick = () => {
           b.images.splice(n, 1)
           if (!b.images.length) delete b.images
-          paint()
+          paint(i)
         }
       })
       const up = section.querySelector('[data-up]')
-      if (up) up.onclick = () => { blocks.splice(i - 1, 0, ...blocks.splice(i, 1)); paint() }
+      if (up) up.onclick = () => { blocks.splice(i - 1, 0, ...blocks.splice(i, 1)); paint(i - 1) }
       const remove = section.querySelector('[data-remove]')
-      if (remove) remove.onclick = () => { blocks.splice(i, 1); paint() }
+      if (remove) remove.onclick = () => { blocks.splice(i, 1); paint(Math.min(i, blocks.length - 1)) }
     })
     node.querySelector('[data-more]').onclick = () => {
       blocks.push({ text: '' })
-      paint()
-      node.querySelector('[data-idx="' + (blocks.length - 1) + '"] textarea').focus()
+      paint(blocks.length - 1)
     }
+    if (focusIndex !== undefined) node.querySelector('[data-idx="' + focusIndex + '"] textarea').focus()
     if (!canUpload) return
     const picker = node.querySelector('[type="file"]')
     const addImage = node.querySelector('[data-upload]')
@@ -219,11 +239,11 @@ function questionDialog(q, test, list, ui) {
   blockEditor(form.querySelector('[data-prompt]'), 'Question', prompt, ui, true)
   blockEditor(form.querySelector('[data-explanation]'), 'Explanation', explanation, ui, true)
   const container = form.querySelector('[data-options]')
-  function paintOptions() {
+  function paintOptions(focusIndex) {
     container.innerHTML = opts.map((o, i) =>
       '<div class="manage-options" data-option="' + i + '"><div class="toolbar">' +
       '<label><input type="checkbox" data-right ' + (o.right ? 'checked' : '') + '> ' + letter(i) + ' is correct</label>' +
-      '<button type="button" class="btn ghost small" data-delete ' + (opts.length === 2 ? 'disabled' : '') +
+      '<button type="button" class="btn ghost small" data-delete aria-label="Remove option ' + letter(i) + '" ' + (opts.length === 2 ? 'disabled' : '') +
       '>Remove option</button></div><div data-body></div><details ' + (o.open ? 'open' : '') +
       '><summary>Option feedback' + (nonempty(o.note).length ? ' · saved text' : '') +
       '</summary><div data-note></div></details></div>').join('') +
@@ -234,58 +254,75 @@ function questionDialog(q, test, list, ui) {
       el.querySelector('[data-right]').onchange = event => { o.right = event.target.checked }
       el.querySelector('details').ontoggle = event => { o.open = event.target.open }
       el.querySelector('[data-delete]').onclick = () => {
-        if (opts.length > 2) { opts.splice(i, 1); paintOptions() }
+        if (opts.length > 2) { opts.splice(i, 1); paintOptions(Math.min(i, opts.length - 1)) }
       }
       blockEditor(el.querySelector('[data-body]'), 'Option ' + letter(i), o.body, ui)
       blockEditor(el.querySelector('[data-note]'), 'Feedback for ' + letter(i), o.note, ui)
     })
     container.querySelector('[data-add-option]').onclick = () => {
-      if (opts.length < 7) { opts.push(optionDraft()); paintOptions() }
+      if (opts.length < 7) { opts.push(optionDraft()); paintOptions(opts.length - 1) }
     }
+    if (focusIndex !== undefined) container.querySelector('[data-option="' + focusIndex + '"] [data-body] textarea').focus()
   }
   paintOptions()
 }
 
-async function historyDialog(q, test, ui) {
+// Built-in questions have an original (v0). A custom question begins at v1.
+const hasHistory = q => q.version > (q.added ? 1 : 0)
+
+async function previewDialog(q, test, ui, current) {
   const { e } = ui
-  const revisions = (await json('/api/versions/question/' + q.id)).records.filter(r => r.value)
-  if (!q.added) {
-    const original = (await questions(test, true, true)).find(item => item.id === q.id)
-    if (original) revisions.push({ version: 0, value: original })
+  let revisions = [{ version:q.version, value:q }]
+  if (hasHistory(q)) {
+    revisions = (await json('/api/versions/question/' + q.id)).records.filter(r => r.value)
+    if (!current()) return
+    if (!revisions.length || revisions[0].version !== q.version) throw new Error('Refresh to load the latest version.')
+    if (!q.added) {
+      const original = (await questions(test, true, true)).find(item => item.id === q.id)
+      if (original) revisions.push({ version: 0, value: original })
+    }
   }
-  if (!revisions.length || revisions[0].version !== q.version) throw new Error('Refresh to load the latest version.')
-  const dialog = ui.modal('<div class="stack manage-dialog"><h2>Question history</h2>' +
-    '<label class="field">Version<select>' + revisions.map((r, i) =>
+  if (!current()) return
+  const history = revisions.length > 1
+  const dialog = ui.modal('<div class="stack manage-dialog">' +
+    '<div class="dialog-heading">' +
+    '<h2 id="editor-heading" class="grow">' + (history ? 'Question history' : 'Question preview') + '</h2>' +
+    '<button type="button" class="btn small" data-done>Close</button></div>' +
+    (history ? '<label class="field">Version<select>' + revisions.map((r, i) =>
       '<option value="' + i + '">' + (r.version ? 'Version ' + r.version + ' · ' +
         e(new Date(r.updatedAt).toLocaleString()) : 'Original') + (i ? '' : ' · Current') +
-        (r.value.hidden ? ' · Archived' : '') + '</option>').join('') + '</select></label>' +
-    '<div data-preview></div><p class="muted">Restoring creates a new version. Previous attempts keep their original questions.</p>' +
-    '<div class="actions"><button class="btn" data-done>Close</button>' +
-    '<button class="btn primary" data-restore>Restore version</button></div></div>')
+        (r.value.hidden ? ' · Archived' : '') + '</option>').join('') + '</select></label>' : '') +
+    '<div data-preview></div>' +
+    (history ? '<p class="muted">Restoring creates a new version. Previous attempts keep their original questions.</p>' +
+      '<div class="actions"><button class="btn primary" data-restore>Restore version</button></div>' : '') + '</div>')
   const select = dialog.querySelector('select')
+  const content = dialog.querySelector('.manage-dialog')
+  bindEditor(dialog, content)
   const restore = dialog.querySelector('[data-restore]')
   const blocks = items => (items || []).map(b =>
     (b.code ? '<pre>' + e(b.text) + '</pre>' : '<p>' + e(b.text) + '</p>') +
     (b.images || []).map(picture).join('')).join('')
   const show = () => {
-    const item = revisions[Number(select.value)].value
+    const item = revisions[Number(select?.value ?? 0)].value
     dialog.querySelector('[data-preview]').innerHTML = '<span class="pill">' + e(item.domain) + '</span>' +
       blocks(item.prompt) + item.options.map(o => '<div class="manage-block"><strong>' +
         e(o.id) + (item.key.includes(o.id) ? ' · Correct' : '') + '</strong>' + blocks(o.body) +
         '<div class="muted">' + blocks(item.feedback?.[o.id]) + '</div></div>').join('') + blocks(item.explanation)
-    restore.disabled = select.value === '0'
+    if (restore) restore.disabled = select.value === '0'
   }
-  select.onchange = show
   show()
   dialog.querySelector('[data-done]').onclick = () => ui.close()
+  if (!history) return
+  select.onchange = show
   restore.onclick = async () => {
     const reset = busyButton(restore, 'Restoring…')
     select.disabled = true
+    content.inert = true
     try {
       const item = revisions[Number(select.value)].value
       await commit(ui, 'question', { ...edited(item), hidden: !!q.hidden }, q.version, 'Version restored.')
     } catch (err) { ui.toast(err.message) }
-    finally { reset(); select.disabled = false }
+    finally { reset(); select.disabled = false; content.inert = false }
   }
 }
 
@@ -306,12 +343,12 @@ export async function manage(root, ui) {
   root.innerHTML = '<div class="stack">' +
     (course ? '<div class="actions">' + button('back', 'back', test ? 'Tests' : 'Courses', 'ghost small') +
       (test ? '<span class="muted">' + e(course.title) + '</span>' : '') + '</div>' : '') +
-    '<div class="toolbar"><h2>' + e(heading) + '</h2>' + button('create', 'plus', 'New ' + kind, 'primary') +
+    '<div class="toolbar"><h2 data-manager-heading tabindex="-1">' + e(heading) + '</h2>' + button('create', 'plus', 'New ' + kind, 'primary') +
     '</div><div class="toolbar"><label class="field"><input type="search" aria-label="Search ' + kind +
     's" placeholder="Search ' + kind + 's" value="' + e(view.search) + '"></label><div class="actions">' +
     button('active', '', 'Active (' + (list.length - archived) + ')', view.archived ? 'ghost small' : 'small') +
     button('archived', '', 'Archived (' + archived + ')', view.archived ? 'small' : 'ghost small') +
-    '</div></div><div class="panel" data-list></div><div class="toolbar" data-pages></div></div>'
+    '</div></div><div class="panel" data-list tabindex="-1" role="region"></div><div class="toolbar" data-pages></div></div>'
   const titleOf = item => test ? (text(item.prompt) || 'Image question') : item.title
   const subtitle = item => test ? [item.domain, item.key.length === 1 ? 'Single answer' : item.key.length + ' answers'] :
     course ? [item.questionCount + ' questions', item.kind === 'diagnostic' ? 'Diagnostic' : 'Practice test'] :
@@ -323,7 +360,9 @@ export async function manage(root, ui) {
       [titleOf(item), ...subtitle(item)].join(' ').toLowerCase().includes(needle))
     const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1)
     view.page = Math.max(0, Math.min(lastPage, view.page))
-    root.querySelector('[data-list]').innerHTML = items.slice(view.page * pageSize, (view.page + 1) * pageSize)
+    const region = root.querySelector('[data-list]')
+    region.setAttribute('aria-label', heading + ', page ' + (view.page + 1) + ' of ' + (lastPage + 1))
+    region.innerHTML = items.slice(view.page * pageSize, (view.page + 1) * pageSize)
       .map(item => {
         const title = titleOf(item)
         const name = test ? item.number + '. ' + (title.length > 160 ? title.slice(0, 157) + '…' : title) : title
@@ -335,7 +374,8 @@ export async function manage(root, ui) {
         return '<div class="list-row" data-item="' + e(item.id) + '"><div class="grow"><strong>' + e(name) +
           '</strong><div class="muted">' + e(subtitle(item).filter(Boolean).join(' · ')) +
           '</div></div><div class="actions">' +
-          (test ? button('history', 'history', '', 'ghost small', 'Version history') : '') +
+          (test ? hasHistory(item) ? button('history', 'history', '', 'ghost small', 'Version history') :
+            button('preview', '', 'Preview', 'ghost small') : '') +
           (!course && !view.archived && item.tests.some(t => !t.hidden && t.questionCount)
             ? button('practice', 'book', 'Practice', 'ghost small') : '') + actions + '</div></div>'
       }).join('') || '<p class="muted">No ' + (view.archived ? 'archived ' : '') + kind + 's' +
@@ -351,13 +391,18 @@ export async function manage(root, ui) {
     view.page = 0
     draw()
   }
-  function navigate(courseId, testId, archived = false) {
+  async function navigate(courseId, testId, archived = false) {
     Object.assign(view, { courseId, testId, archived, search: '', page: 0 })
-    return ui.rerender()
+    await ui.rerender()
+    const title = document.querySelector('[data-manager-heading]')
+    title?.focus({preventScroll:true})
+    if (title) window.scrollTo(0,0)
   }
+  let action = 0
   root.onclick = async event => {
     const target = event.target.closest('[data-manage]')
     if (!target || target.disabled) return
+    const request = ++action
     const command = target.dataset.manage
     const item = list.find(x => x.id === target.closest('[data-item]')?.dataset.item)
     let restore
@@ -369,7 +414,11 @@ export async function manage(root, ui) {
       }
       if (command === 'prev' || command === 'next') {
         view.page += command === 'prev' ? -1 : 1
-        return draw()
+        draw()
+        const region = root.querySelector('[data-list]')
+        region.focus({preventScroll:true})
+        region.scrollIntoView({block:'start'})
+        return
       }
       if (command === 'back') return await navigate(test ? course.id : null, null)
       if (command === 'active' || command === 'archived') return await navigate(course?.id, test?.id, command === 'archived')
@@ -394,9 +443,9 @@ export async function manage(root, ui) {
         if (test) questionDialog(item, test, list, ui)
         else detailsDialog(kind, item, course, ui)
       }
-      if (command === 'history') {
-        restore = busyButton(target, 'Opening…')
-        return await historyDialog(item, test, ui)
+      if (command === 'history' || command === 'preview') {
+        if (hasHistory(item)) restore = busyButton(target, 'Opening…')
+        return await previewDialog(item, test, ui, () => request === action && target.isConnected)
       }
       if (command === 'archive' || command === 'recover') {
         const expected = row(kind, item.id)?.version || 0

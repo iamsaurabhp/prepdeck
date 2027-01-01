@@ -4,6 +4,9 @@ export const store={ session:null, catalog:null, rows:new Map(), tests:new Map()
 const cacheLimit=12
 const sourceRequests=new Map(), testRequests=new Map()
 const pending=new Map()
+// Optimistic writes replace the visible row. Keep one acknowledged snapshot
+// per pending key so a permanent rejection can restore the saved version.
+const acknowledged=new Map()
 let chain=Promise.resolve(), change=()=>{}, prefix=''
 export const whenChanged=cb=>change=cb
 export function all(kind) {
@@ -61,6 +64,7 @@ function restorePending() {
       localStorage.removeItem(prefix+key)
       continue
     }
+    acknowledged.set(key,server)
     pending.set(key,r); store.rows.set(key,r)
   }
 }
@@ -95,7 +99,11 @@ export async function refresh() {
   let changed=false
   for(const r of data.records) {
     const k=r.kind+'/'+r.id
-    if(!pending.has(k) && (store.rows.get(k)?.version||0)<r.version) {
+    if(pending.has(k)){
+      // The response tag covers this row too. Retain the remote version as
+      // a rollback point, without rebasing or replacing the in-flight edit.
+      if((acknowledged.get(k)?.version||0)<r.version)acknowledged.set(k,r)
+    }else if((store.rows.get(k)?.version||0)<r.version) {
       store.rows.set(k,r);changed=true
     }
   }
@@ -106,6 +114,7 @@ export async function refresh() {
 // A second browser cannot silently replace an attempt being edited here.
 function stage(r) {
   const key=r.kind+'/'+r.id
+  if(!pending.has(key))acknowledged.set(key,store.rows.get(key))
   try{localStorage.setItem(prefix+key,JSON.stringify(r))}
   catch {change('Browser storage is full. Keep this page open until synced.')}
   pending.set(key,r)
@@ -134,16 +143,30 @@ function clearDraft(key,r) {
     if(cached?.operation===r.operation)localStorage.removeItem(prefix+key)
   }catch{ /* A successful server commit is authoritative. */ }
 }
-async function drain() {
+function rejected(key,r) {
+  if(pending.get(key)!==r)return
+  const saved=acknowledged.get(key)
+  const durable=keepConflict(r)
+  if(saved)store.rows.set(key,saved)
+  else store.rows.delete(key)
+  acknowledged.delete(key)
+  pending.delete(key)
+  if(durable)clearDraft(key,r)
+  if(r.kind==='attempt')window.dispatchEvent(new CustomEvent('attemptconflict',{detail:r.id}))
+}
+async function drain(only) {
   if(closed||!pending.size)return
   change()
-  for(const [key,r] of [...pending]) {
-    if(pending.get(key)!==r)continue
+  for(const [key,r] of only?[[only,pending.get(only)]]:[...pending]) {
+    if(!r||pending.get(key)!==r)continue
     let result
     try {
       result=await json('/api/state/'+key,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:r.value,version:r.version})})
     } catch(err) {
       if(closing)throw err
+      // Retrying unchanged validation failures on every heartbeat would
+      // stall sync. Preserve a draft and leave network/5xx retries queued.
+      if([400,403,413,415,422].includes(err.status))rejected(key,r)
       if(err.status!==409||!err.record) {change(err.message);throw err}
       if(JSON.stringify(err.record.value)===JSON.stringify(r.value)) result={record:err.record}
       else {
@@ -157,7 +180,7 @@ async function drain() {
           stage({...newest,id,version:0,value:{...newest.value,id,title:newest.value.title+' (recovered)'}})
         }
         const durable=r.kind==='attempt'||keepConflict(newest)
-        store.rows.set(key,err.record);pending.delete(key)
+        store.rows.set(key,err.record);pending.delete(key);acknowledged.delete(key)
         if(durable)clearDraft(key,newest)
         if(r.kind==='attempt'){
           window.dispatchEvent(new CustomEvent('attemptconflict',{detail:r.id}))
@@ -172,18 +195,21 @@ async function drain() {
     if(closed)return
     if(pending.get(key)===r) {
       pending.delete(key)
+      acknowledged.delete(key)
       if(!closing)store.rows.set(key,result.record)
       clearDraft(key,r)
     } else if(pending.has(key)) {
+      if(!closing)acknowledged.set(key,result.record)
       stage({...pending.get(key),version:result.record.version})
     }
   }
   change()
 }
-export function flush() {
-  chain=chain.catch(()=>{}).then(drain)
+function enqueue(key) {
+  chain=chain.catch(()=>{}).then(()=>drain(key))
   return chain
 }
+export function flush(){return enqueue()}
 // Each write already has an account-scoped browser draft. Allow the current
 // account one bounded final save, without letting a failed sync block logout.
 export async function closeStudy(save=false) {
@@ -192,7 +218,7 @@ export async function closeStudy(save=false) {
   change=()=>{}
   store.session=null
   store.catalog=null
-  for(const map of [store.rows,store.loading,store.tests,sourceRequests,testRequests,conflicts])map.clear()
+  for(const map of [store.rows,store.loading,store.tests,sourceRequests,testRequests,conflicts,acknowledged])map.clear()
   let timer
   try {
     if(save&&pending.size)await Promise.race([
@@ -212,7 +238,8 @@ export function put(kind,id,data) {
   if(!/^[a-zA-Z0-9._:-]{1,200}$/.test(id))throw new Error('Invalid record ID')
   stage({kind,id,value:structuredClone(data),version:row(kind,id)?.version||0,
     updatedAt:Date.now(),operation:crypto.randomUUID()})
-  return flush()
+  // A rejected edit must report to its own caller, never to the next form.
+  return enqueue(kind+'/'+id)
 }
 export function courses(includeArchived=false) {
   const list=new Map(store.catalog.courses.map(c=>[c.id,{...c,tests:c.tests.map(t=>({...t,courseId:c.id}))}]))
@@ -277,6 +304,9 @@ function questionSource(t) {
     return questions
   })
 }
+export async function originalQuestionIds(t) {
+  return new Set((await questionSource(t)).map(q=>q.id))
+}
 function base(t) {
   if(!t.questionsFile)return []
   return loadOnce(store.loading,testRequests,t.id,async()=>{
@@ -315,9 +345,15 @@ export async function courseIndex(course) {
 export async function loadAttempt(a) {
   const course=courses(true).find(c=>c.id===a.courseId)
   if(!course)throw new Error('This attempt needs its original course.')
-  const tests=course.tests.filter(t=>!a.testId||t.id===a.testId)
-  const src=(await Promise.all(tests.map(t=>base(t)))).flat()
-  const map=new Map(src.map(q=>[q.id,q]))
+  // A pinned revision already contains its questions, choices and solution.
+  // Do not let an unrelated bank download prevent reviewing those attempts.
+  const needed=new Set(a.ids.filter(id=>!a.revisions?.[id]))
+  const map=new Map()
+  if(needed.size){
+    const tests=course.tests.filter(t=>!a.testId||t.id===a.testId)
+    const batches=await Promise.all(tests.map(t=>base(t)))
+    for(const batch of batches)for(const q of batch)if(needed.has(q.id))map.set(q.id,q)
+  }
   return Promise.all(a.ids.map(async id=>{
     const version=a.revisions?.[id]
     let q=map.get(id)

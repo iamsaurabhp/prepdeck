@@ -1,4 +1,4 @@
-import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date,busyButton} from './ui.js'
+import {icon,e,toast,confirm,modal,close,courseOptions,clock,date,busyButton} from './ui.js'
 import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
 import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
 
@@ -12,6 +12,10 @@ export function leaveQuiz(){
 }
 const primary='primary', label=(id,t)=>`<span class="pill ${e(id)}">${e(t)}</span>`
 const countAnswered=a=>Object.values(a.answers).filter(x=>x.length).length
+export function practiceSize(){
+  const size=Number(value('settings','preferences')?.size)
+  return Number.isInteger(size)&&size>=1&&size<=500?size:10
+}
 function save(a) {
   a.updatedAt=Math.max(Date.now(),(a.updatedAt||0)+1)
   return put('attempt',a.id,a)
@@ -82,19 +86,25 @@ export async function setup(root,ui,mode,opts) {
       const a=newAttempt({mode,courseId:course.id,examCode:course.examCode,testId:standard?active.id:null,
         title:standard?active.title:custom?course.examCode+' · Custom mock ('+qs.length+')':course.examCode+' · '+qs.length+' practice question'+(qs.length===1?'':'s'),
         minutes,pass,questions:selected})
-      await save(a)
+      try{await save(a)}catch(err){
+        // put() has already staged this exact attempt. Starting another timed
+        // session on retry would leave this one running unseen in History.
+        if(gen!==generation)return
+        if((err.status&&err.status<500)||!row('attempt',a.id)?.operation)throw err
+        toast('Session started on this device. Keep this tab open while saving retries.')
+      }
       if(gen===generation)await ui.go('quiz',{id:a.id})
     }catch(err){if(gen===generation)toast(err.message);busy=false}
   }
   if(opts.quick&&pool.length){
-    await launch(shuffle(pool).slice(0,10),0,course.pass??75)
+    await launch(shuffle(pool).slice(0,practiceSize()),0,course.pass??75)
     if(gen!==generation)return
   }
   const domains=[...new Set(pool.map(q=>q.domain))].sort()
   const chosen=opts.filter||'all'
   const emptyCourse=learner?'This course has no questions yet. Choose another course or ask your administrator.':'No questions available. Create questions in Course manager.'
   const poolFields=standard?'':`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label>
-    <div class="grid2 pool-fields"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title} (${pool.filter(filter).length})</option>`).join('')}</select></label>
+    <div class="grid2 pool-fields"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title}</option>`).join('')}</select></label>
     <label class="field">Questions<input name="size" type="number" inputmode="numeric" required min="1" value="${e(pref.size||10)}"></label></div>`
   root.innerHTML=`<div class="builder"><form class="panel stack">
     <div class="segmented"><button type="button" class="${!mock?'active':''}" aria-pressed="${!mock}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" aria-pressed="${mock}" data-mode="mock">${icon('mock')} Mock exam</button></div>
@@ -111,23 +121,39 @@ export async function setup(root,ui,mode,opts) {
   ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>A timed exam keeps counting down when you leave. At expiry, your saved selections are graded.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
   <small>${store.session.local?'Progress saves to this computer.':'Progress syncs with your account.'}</small></aside></div>`
   const f=root.querySelector('form'),el=f.elements
-  root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>ui.go(b.dataset.mode,{courseId:course.id}))
+  root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.mode!==mode)ui.go(b.dataset.mode,{courseId:course.id})
+  })
   el.course.onchange=()=>ui.go(mode,{courseId:el.course.value})
   if(!pool.length)return
   const start=f.querySelector('[type=submit]')
-  const available=()=>standard?pool:pool.filter(q=>(!el.topic.value||q.domain===el.topic.value)&&filterTypes[el.filter.value][1](q))
+  let requested=practiceSize()
+  const byTopic=()=>standard||!el.topic.value?pool:pool.filter(q=>q.domain===el.topic.value)
+  const available=(group=byTopic())=>standard?group:group.filter(filterTypes[el.filter.value][1])
   function update(){
-    const count=available().length
+    const group=byTopic(),count=available(group).length
     if(!standard){
-      el.size.max=Math.min(count||1,500)
-      el.size.value=Math.min(Number(el.size.value)||pref.size||10,Number(el.size.max))
+      for(const option of el.filter.options){
+        const [title,match]=filterTypes[option.value]
+        option.textContent=title+' ('+group.filter(match).length+')'
+      }
+      el.size.disabled=!count
+      el.size.max=Math.min(count||500,500)
+      el.size.value=Math.min(requested,Number(el.size.max))
     }
     start.disabled=busy||!count
-    f.querySelector('#available').textContent=count?count+' questions available':'No matching questions. Change the filters.'
+    f.querySelector('#available').textContent=count?count+(count===1?' question':' questions')+' available':'No matching questions. Change the filters.'
   }
   if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
   if(!mock&&opts.topic&&domains.includes(opts.topic))el.topic.value=opts.topic
-  if(!standard)el.topic.onchange=el.filter.onchange=update
+  if(!standard){
+    el.topic.onchange=el.filter.onchange=update
+    // Remember the learner's chosen size separately from a temporary topic cap.
+    el.size.oninput=()=>{
+      const n=Number(el.size.value)
+      if(Number.isInteger(n)&&n>0&&n<=500)requested=n
+    }
+  }
   update()
   f.onsubmit=async ev=>{
     ev.preventDefault()
@@ -149,7 +175,15 @@ function blocks(list=[]) {
     return (b.text?`<${tag}>${e(b.text)}</${tag}>`:'')+(b.images||[]).map(path=>`<button type="button" class="diagram" title="Enlarge diagram" data-diagram="${e(path)}"><img loading="lazy" ${imageSource(path)} alt="Study diagram">${icon('expand')}</button>`).join('')
   }).join('')
 }
-const shortPrompt=q=>q.prompt.map(b=>b.text).join(' ').slice(0,128)||'Diagram question'
+function shortPrompt(q){
+  const text=q.prompt.map(b=>b.text).join(' ').replace(/\s+/g,' ').trim()
+  if(!text)return 'Diagram question'
+  if(text.length<=128)return text
+  const boundary=text.lastIndexOf(' ',127)
+  // Long identifiers can lack a word boundary. Keep surrogate pairs intact.
+  const prefix=boundary>0?text.slice(0,boundary):text.slice(0,127).replace(/[\uD800-\uDBFF]$/,'')
+  return prefix+'…'
+}
 function explanation(q,compact) {
   const main=blocks(q.explanation)
   const notes=Object.entries(q.feedback||{}).filter(([,body])=>body?.length)
@@ -256,6 +290,14 @@ export async function openAttempt(root,ui,opts) {
        <div data-map>${questionGrid()}</div>
        ${inDialog&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${clock(a.deadline-Date.now())}</b></span>`:''}`
   }
+  function revealCurrent(){
+    // The panel is independently scrollable. Never move the learner away
+    // from a long answer or explanation when updating the desktop grid.
+    const button=root.querySelector('.navigator .qnums [aria-current]')
+    if(!button)return
+    const grid=button.parentElement,box=grid.getBoundingClientRect(),item=button.getBoundingClientRect()
+    if(item.bottom>box.bottom-3||item.top<box.top+3)grid.scrollTop+=item.top-box.top-(box.height-item.height)/2
+  }
   function render(){
     const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
     const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
@@ -269,10 +311,10 @@ export async function openAttempt(root,ui,opts) {
     const actions=`<div class="toolbar quiz-actions"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
        ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
        <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>`
-    root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+'<span>'+back+'</span>','ghost small',a.id,`title="${back}"`)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
+    root.innerHTML=`<div class="toolbar quiz-head"><div class="row"><button type="button" class="btn ghost small" ${readOnly?'data-q="return"':'data-action="home"'} title="${back}">${icon('back')}<span>${back}</span></button><b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
       <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer" role="timer">${left}</b></span>`:''}
       <button type="button" class="btn small" data-q="focus" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
-      ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
+      ${readOnly||last?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
       ${useMap?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
       <div class="quiz-grid"><div class="panel stack quiz-main">
        <div class="toolbar"><div class="row">${useMap?
@@ -292,6 +334,7 @@ export async function openAttempt(root,ui,opts) {
        ${compact?.matches?actions:''}
       </div>${useMap?'<dialog class="focus-map" aria-labelledby="question-map"></dialog>':
         `<aside class="panel navigator stack">${navigation(false,answered,progress)}</aside>`}</div>`
+    if(!useMap&&i>0)window.requestAnimationFrame?.(revealCurrent)
   }
   async function finish(auto=false) {
     if(submitting||readOnly)return
@@ -307,13 +350,18 @@ export async function openAttempt(root,ui,opts) {
     if(gen===generation)await ui.go('result',{id:a.id})
   }
   root.onclick=async ev=>{
-    if(submitting||!current())return
+    // Save & exit is delegated to the page. Don't allow that handler to
+    // leave before an expired attempt has been graded or after a conflict.
+    if(submitting||!current()){ev.preventDefault();return}
+    if(!readOnly&&a.deadline&&Date.now()>=a.deadline){
+      ev.preventDefault()
+      return finish(true)
+    }
     const img=ev.target.closest('[data-diagram]')
     if(img) {
       const dialog=modal(`<div class="stack"><div class="toolbar"><b>Diagram</b><button type="button" class="btn small">Close</button></div><img class="zoomed" ${imageSource(img.dataset.diagram)} alt="Enlarged study diagram"></div>`)
       dialog.querySelector('button').onclick=close;return
     }
-    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)return finish(true)
     const q=qs[i],b=ev.target.closest('button'),cmd=b?.dataset.q
     if(cmd==='focus')return toggleFocus()
     if(cmd==='jump'){
@@ -330,6 +378,7 @@ export async function openAttempt(root,ui,opts) {
       const map=b.closest('[data-map]')
       mapFilter=b.dataset.mapFilter
       map.innerHTML=questionGrid()
+      if(mapFilter==='all')revealCurrent()
       map.querySelector('[data-map-filter][aria-pressed="true"]')?.focus({preventScroll:true})
       return
     }
@@ -339,7 +388,7 @@ export async function openAttempt(root,ui,opts) {
     }
     if(cmd==='next'||cmd==='prev')return move(i+(cmd==='next'?1:-1))
     if(cmd==='finish')return finish()
-    if(cmd==='return')return ui.go('result',{id:a.id})
+    if(cmd==='return')return ui.go('result',{id:a.id,reviewState:opts.reviewState})
     if(cmd==='bookmark') {
       try{await put('bookmark',q.id,value('bookmark',q.id)?null:{attemptId:a.id,courseId:a.courseId,examCode:a.examCode,title:shortPrompt(q),domain:q.domain})
         if(submitting||!current())return
@@ -450,7 +499,7 @@ export async function summary(root,ui,opts) {
         `${shortfall} more correct ${shortfall===1?'answer':'answers'} to reach your target`:
         answered?`${percentage(s.correct,answered)}% accuracy on ${answered} answered ${answered===1?'question':'questions'}`:
         'No questions answered'}</span></div>
-      <div class="actions"><button type="button" class="btn" id="retry">Practice again</button>
+      <div class="actions"><button type="button" class="btn" id="retry">${a.mode==='mock'?'New mock exam':'New practice'}</button>
       <button type="button" class="btn primary" data-review="0">Review answers ${icon('arrow')}</button></div>
     </div>
   </section>
@@ -487,7 +536,7 @@ export async function summary(root,ui,opts) {
   const jumps=pager.querySelector('select')
   const [previous,next]=pager.querySelectorAll('button')
   const perPage=window.matchMedia?.('(max-width: 820px)').matches?6:15
-  function draw(page=0){
+  function draw(page=0,anchor){
     const f=filter.value,needle=search.value.trim().toLowerCase()
     const domain=topic.value===''?null:ranked[Number(topic.value)].domain
     const list=rows.filter(item=>{
@@ -498,6 +547,7 @@ export async function summary(root,ui,opts) {
     })
     reset.disabled=!(f||needle||domain!==null)
     const pages=Math.ceil(list.length/perPage)
+    if(anchor!==undefined)page=Math.max(0,Math.floor(list.findIndex(item=>item.index===anchor)/perPage))
     const start=page*perPage
     pager.hidden=pages<=1
     previous.disabled=page===0
@@ -515,7 +565,21 @@ export async function summary(root,ui,opts) {
         ${label(status,names[status])}${icon('chevron')}</button>`
     }).join('')||'<p class="muted">No matching questions. Try another filter or reset the list.</p>'
   }
-  draw()
+  // Keep the learner's search, topic and original position when a review
+  // question returns to the list, even if the viewport now fits fewer rows.
+  const saved=opts.reviewState
+  if(saved){
+    filter.value=saved.filter
+    topic.value=saved.topic
+    search.value=saved.search
+  }
+  draw(0,saved?.index)
+  if(saved)window.requestAnimationFrame?.(()=>{
+    if(!root.isConnected)return
+    const anchor=root.querySelector(`.result-answer[data-review="${saved.index}"]`)||root.querySelector('#answer-title')
+    anchor.focus({preventScroll:true})
+    anchor.scrollIntoView({block:'center'})
+  })
   function turn(page){
     draw(page)
     const first=root.querySelector('.result-answer')
@@ -531,7 +595,12 @@ export async function summary(root,ui,opts) {
     const b=ev.target.closest('button')
     if(!b)return
     const {review,resultFilter,topicReview}=b.dataset
-    if(review!==undefined)return ui.go('quiz',{id:a.id,index:Number(review)})
+    if(review!==undefined){
+      const index=Number(review)
+      const reviewState=b.classList.contains('result-answer')?
+        {index,filter:filter.value,topic:topic.value,search:search.value}:undefined
+      return ui.go('quiz',{id:a.id,index,reviewState})
+    }
     if(b!==reset&&resultFilter===undefined&&topicReview===undefined)return
     const choice=ranked[topicReview]
     search.value=''

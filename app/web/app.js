@@ -3,16 +3,18 @@ import {prepare,signOut,split} from './transport.js'
 import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,closeStudy} from './data.js'
 import {pct,installGrader} from './engine.js'
 import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView} from './ui.js'
-import {setup,openAttempt,summary,leaveQuiz,checkExpired} from './quiz.js'
+import {setup,openAttempt,summary,leaveQuiz,checkExpired,practiceSize} from './quiz.js'
 
 import {adminPanel,loginScreen,openAccount,prepareInvite} from './account.js'
 
 const $=x=>document.querySelector(x)
 const student=()=>store.session?.user?.role==='student'
-const canStudy=id=>!student() || store.catalog.courses.some(c=>c.id===id)
+const canStudy=id=>!!id&&(!student() || store.catalog.courses.some(c=>c.id===id))
 const nav=new Set(['home','practice','mock','bookmark','history','chart','manage','students','settings'])
 let view='home',options={},token=0,previous=0,refreshing=false
 let locked=false,expiresAt=0,expiryTimer,syncTimer
+const historyFilter={query:'',status:'all',mode:'',page:0}
+const savedFilter={query:'',page:0}
 const logoutKey='prepdeck:pending-logout'
 // This marker contains only the expected account ID. A reload while offline
 // must not silently reopen the Worker session the user asked to end.
@@ -38,6 +40,7 @@ function lockMessage(title,text,action=''){
 }
 function lockScreen(){
   locked=true
+  historyFilter.query=savedFilter.query=''
   ++token
   clearTimeout(expiryTimer)
   clearInterval(syncTimer)
@@ -95,16 +98,23 @@ window.addEventListener('storage',event=>{
   if(event.key===logoutKey&&event.newValue===store.session?.user?.id&&!split())expire()
 })
 const ui={e,icon,modal,close,toast,confirm,go,rerender:()=>go(view,options,true)}
-const syncStatus=(err='')=>{
+let syncError=''
+const syncStatus=(err=syncError)=>{
   if(locked)return
+  syncError=err
   const el=$('#sync')
-  if(el&&el.dataset.action!=='login'){
-    el.innerHTML=`<i class="dot ${err?'bad':waiting()?'pending':''}"></i>${err?'Sync interrupted':waiting()?'Saving…':store.session?.local?'Local':'Synced'}`
-    el.title=err||(store.session?.local?'Saved on this PC':'Check for updates')
+  if(el){
+    const state=err?'error':waiting()?'pending':store.session?.local?'local':'synced'
+    if(el.dataset.state!==state){
+      el.dataset.state=state
+      el.innerHTML=err?'<button type="button" data-action="sync" aria-label="Sync interrupted. Retry sync"><i class="dot bad"></i>Retry sync</button>':
+        `<i class="dot ${state==='pending'?'pending':''}"></i>${state==='pending'?'Saving…':state==='local'?'Local':'Synced'}`
+    }
+    el.title=err||(state==='pending'?'Saving changes':state==='local'?'Saved on this PC':'Progress synced')
   }
-  if(err)toast(err)
 }
-whenChanged(syncStatus)
+const reportSync=(err='')=>{syncStatus(err);if(err)toast(err)}
+whenChanged(reportSync)
 const prefs=()=>value('settings','preferences')||{}
 function applyTheme(){
   const data=document.documentElement.dataset, p=prefs()
@@ -115,24 +125,50 @@ function applyTheme(){
 }
 function updateBadges(){
   if(!$('#countSaved'))return
-  $('#countSaved').textContent=all('bookmark').filter(r=>!student()||canStudy(value('attempt',r.value.attemptId)?.courseId)).length||''
+  $('#countSaved').textContent=visibleBookmarks().length||''
   syncStatus()
 }
-function setMenu(open){
+const compactMenu=window.matchMedia?.('(max-width:820px),(max-width:1020px) and (max-height:540px)')
+let returnToMenu
+function setMenu(open,trigger){
+  if(open)returnToMenu=trigger
   document.body.classList.toggle('open',open)
+  for(const section of document.querySelectorAll('#root > main,.study-dock,.skip-content'))section.inert=open
+  const rail=$('#rail')
+  if(rail){
+    rail.inert=!!compactMenu?.matches&&!open
+    if(open){
+      rail.setAttribute('role','dialog')
+      rail.setAttribute('aria-modal','true')
+      rail.setAttribute('aria-label','Study menu')
+    }else{
+      rail.removeAttribute('role')
+      rail.removeAttribute('aria-modal')
+      rail.removeAttribute('aria-label')
+    }
+  }
   for(const button of document.querySelectorAll('.mobile [data-action=menu],.study-dock [data-action=menu]')){
     button.setAttribute('aria-controls','rail')
     button.setAttribute('aria-expanded',String(open))
   }
-  if(open)($('#rail .nav-link[aria-current]')||$('#rail .nav-link'))?.focus({preventScroll:true})
+  if(open)($('#rail .nav-link[aria-current]')||$('#rail .nav-link'))?.focus()
+  else if(returnToMenu){
+    returnToMenu.focus({preventScroll:true})
+    returnToMenu=null
+  }
 }
+compactMenu?.addEventListener?.('change',()=>{if($('#rail'))setMenu(false)})
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&document.body.classList.contains('open')&&!$('dialog[open]')){
+  if(!document.body.classList.contains('open')||$('dialog[open]'))return
+  if(event.key==='Escape'){
     event.preventDefault()
     setMenu(false)
-    const more=$('.study-dock [data-action=menu]')
-    const trigger=more?.offsetWidth ? more : $('.mobile [data-action=menu]')
-    trigger?.focus({preventScroll:true})
+  }else if(event.key==='Tab'){
+    const first=$('#rail .brand'),last=$('#rail .profile')
+    if(document.activeElement===(event.shiftKey?first:last)){
+      event.preventDefault()
+      ;(event.shiftKey?last:first).focus()
+    }
   }
 })
 async function go(page,opts={},hold=false) {
@@ -151,6 +187,7 @@ async function go(page,opts={},hold=false) {
   if(!hold){
     if(!['home','history','bookmark','settings'].includes(page))content.innerHTML=loadingView(page)
     window.scrollTo(0,0)
+    if(current>1)$('main')?.focus({preventScroll:true})
   }
   try{
     if(page==='home'){content.replaceChildren();return}
@@ -191,39 +228,85 @@ function dashboard(){
     const used=seen.get(a.courseId)
     for(const [id,picks] of Object.entries(a.answers))if(picks.length)used.add(id)
   }
-  return JSON.stringify({student:student(),favorite:prefs().favorite||'',completed,correct,answered,resume,
+  return JSON.stringify({student:student(),favorite:prefs().favorite||'',practice_size:practiceSize(),completed,correct,answered,resume,
     courses:courses().map(c=>({id:c.id,title:c.title,code:c.examCode,instructor:c.instructor||'',
       count:Math.max(0,c.tests.reduce((s,t)=>s+t.questionCount,0)),tests:c.tests.length,
       seen:seen.get(c.id)?.size||0,latest:latest.get(c.id),last:Math.max(0,last.get(c.id)||0)}))})
 }
+// Keep filters in this profile's live tab. Render one small page, including
+// when a remote refresh changes the list while the learner is reading.
+function studyList(root,items,state,match,renderRow,noun){
+  const search=root.querySelector('input[type=search]')
+  const rows=root.querySelector('.rows')
+  const pager=root.querySelector('.study-pages')
+  const [back,next]=pager.querySelectorAll('button')
+  const range=pager.querySelector('small')
+  const size=10
+  let filtered
+  function draw(turn=false){
+    const total=filtered.length
+    state.page=Math.min(state.page,Math.max(0,Math.ceil(total/size)-1))
+    const start=state.page*size,end=Math.min(total,start+size)
+    rows.innerHTML=filtered.slice(start,end).map(renderRow).join('')||
+      `<p class="muted" role="status">No matching ${noun}. Change your filters to try again.</p>`
+    pager.hidden=total<=size
+    back.disabled=start===0
+    next.disabled=end===total
+    range.textContent=`${start+1}–${end} of ${total}`
+    if(turn){
+      rows.focus({preventScroll:true})
+      rows.scrollIntoView({block:'start'})
+    }
+  }
+  function filter(reset=true){
+    if(reset)state.page=0
+    state.query=search.value
+    const term=state.query.trim().toLowerCase()
+    filtered=items.filter(item=>match(item,term))
+    draw()
+  }
+  search.value=state.query
+  search.oninput=()=>filter()
+  for(const control of root.querySelectorAll('select')){
+    control.value=state[control.name]
+    control.onchange=()=>{state[control.name]=control.value;filter()}
+  }
+  back.onclick=()=>{state.page=Math.max(0,state.page-1);draw(true)}
+  next.onclick=()=>{state.page++;draw(true)}
+  filter(false)
+}
+function listArea(noun){
+  return `<div class="panel rows study-rows" role="region" aria-label="${noun}" tabindex="-1"></div>
+    <nav class="study-pages" aria-label="${noun} pages" hidden>
+    <button class="btn small" type="button">${icon('back')} Previous</button>
+    <small role="status"></small><button class="btn small" type="button">Next ${icon('arrow')}</button></nav>`
+}
 function historyView(root) {
   const list=attempts()
   if(!list.length)return empty(root,'Your history starts here','Completed tests and unfinished sessions will appear here.')
-  root.innerHTML=`<div class="toolbar"><div class="actions">
-    <label class="search">${icon('search')}<input type="search" aria-label="Search history" placeholder="Exam or session"></label>
-    <select aria-label="Session status"><option value="all">All sessions</option><option value="incomplete">In progress</option><option value="done">Completed</option></select>
-    <select aria-label="Study mode"><option value="">All modes</option><option value="practice">Practice</option><option value="mock">Mock exams</option></select>
-    </div>${btn('sync',icon('sync')+' Refresh','small')}</div><div class="panel rows"></div>`
-  const [status,mode]=root.querySelectorAll('select'),search=root.querySelector('input')
-  const draw=()=>{
-    const term=search.value.trim().toLowerCase()
-    root.querySelector('.rows').innerHTML=list.filter(a=>
-      (status.value==='all'||!!a.score===(status.value==='done'))&&(!mode.value||mode.value===a.mode)
-      && (a.examCode+' '+a.title).toLowerCase().includes(term)).map(a=>{
+  root.innerHTML=`<div class="history-tools">
+    <label class="search">${icon('search')}<input type="search" aria-label="Search history" placeholder="Exam or session…"></label>
+    <select name="status" aria-label="Session status"><option value="all">All sessions</option><option value="incomplete">In progress</option><option value="done">Completed</option></select>
+    <select name="mode" aria-label="Study mode"><option value="">All modes</option><option value="practice">Practice</option><option value="mock">Mock exams</option></select>
+    ${btn('sync',icon('sync')+'<span>Refresh</span>','small','', 'aria-label="Refresh history"')}</div>${listArea('History')}`
+  const match=(a,term)=>
+    (historyFilter.status==='all'||!!a.score===(historyFilter.status==='done'))&&(!historyFilter.mode||historyFilter.mode===a.mode)
+    && (a.examCode+' '+a.title).toLowerCase().includes(term)
+  studyList(root,list,historyFilter,match,a=>{
       const count=Object.values(a.answers).filter(v=>v.length).length
       const detail=a.score?a.score.correct+' correct · '+a.score.wrong+' incorrect · '+a.score.skipped+' skipped':count+' of '+a.ids.length+' answered'
       const open=canStudy(a.courseId)
       return `<div class="list-row"><div class="grow"><small>${e(a.examCode)} · ${a.mode==='practice'?'Practice':'Mock exam'} · ${a.imported?'Imported review':date(a.updatedAt,true)}</small><h3>${e(a.title)}</h3>
       <small>${e(detail)}</small></div><div class="actions"><b class="pill">${a.score?pct(a.score.correct,a.score.total)+'%':'In progress'}</b>${open?btn(a.score?'result':'resume',a.score?'Results':'Resume','small',a.id):'<small>Course no longer shared</small>'}</div></div>`
-    }).join('')||'<p class="muted">No sessions match these filters.</p>'
-  }
-  status.onchange=mode.onchange=search.oninput=draw
-  draw()
+  },'sessions')
 }
+const visibleBookmarks=()=>all('bookmark').filter(r=>canStudy(value('attempt',r.value.attemptId)?.courseId))
 function bookmarks(root){
-  const list=all('bookmark').filter(r=>!student()||canStudy(value('attempt',r.value.attemptId)?.courseId)).sort((a,b)=>b.updatedAt-a.updatedAt)
+  const list=visibleBookmarks().sort((a,b)=>b.updatedAt-a.updatedAt)
   if(!list.length)return empty(root,'No bookmarks yet','Select the bookmark icon on a question to find it here later.')
-  root.innerHTML=`<div class="panel rows">${list.map(({id,value:b})=>`<div class="list-row"><div class="grow"><small>${e(b.examCode)} · ${e(b.domain)}</small><h3>${e(b.title)}</h3></div>${btn('savedQ','Review','small',id)}${btn('removeSaved',icon('bookmark'),'selected iconBtn',id,'aria-label="Remove bookmark"')}</div>`).join('')}</div>`
+  root.innerHTML=`<label class="search saved-search">${icon('search')}<input type="search" aria-label="Search bookmarks" placeholder="Question, topic or exam…"></label>${listArea('Bookmarks')}`
+  studyList(root,list,savedFilter,({value:b},term)=>(b.examCode+' '+b.domain+' '+b.title).toLowerCase().includes(term),
+    ({id,value:b})=>`<div class="list-row"><div class="grow"><small>${e(b.examCode)} · ${e(b.domain)}</small><h3>${e(b.title)}</h3></div><div class="actions">${btn('savedQ','Review','small',id)}${btn('removeSaved',icon('bookmark'),'selected iconBtn',id,'aria-label="Remove bookmark"')}</div></div>`,'bookmarks')
 }
 let installOffer
 window.addEventListener('beforeinstallprompt',event=>{
@@ -296,14 +379,16 @@ async function sync(force=false) {
     if(expired())return
     const changed=remote||graded
     if(remote)applyTheme()
-    syncStatus()
+    syncStatus('')
     if(view==='quiz'&&before&&remote&&before!==value('attempt',options.id)){
       close()
       await ui.rerender()
       toast('Updated this session from another browser.')
-    }else if(!$('#modal').open && (force||changed)&&(!['manage','students','settings','practice','mock','quiz'].includes(view)||force))await ui.rerender()
+    }else if(changed&&!$('#modal').open&&['home','history','bookmark'].includes(view)){
+      await ui.rerender()
+    }
     if(force)toast('Up to date')
-  }catch(err){syncStatus(err.message)}
+  }catch(err){reportSync(err.message)}
   finally{refreshing=false}
 }
 document.addEventListener('click',async ev=>{
@@ -314,16 +399,23 @@ document.addEventListener('click',async ev=>{
   let restore
   try{
     if(student()&&['manage','students','backup','restore','drafts'].includes(a))return
-    if((a==='practice'||a==='mock')&&(view==='practice'||view==='mock')&&b.closest('.study-dock')){
-      if(a===view)return
+    if((a==='practice'||a==='mock')&&(view==='practice'||view==='mock')&&a!==view){
       const courseId=$('.builder select[name=course]')?.value
       return go(a,courseId?{courseId}:{})
     }
-    if(nav.has(a))return go(a)
+    if(a==='skip')return $('main')?.focus()
+    if(nav.has(a)){
+      if(a===view&&['settings','practice','mock','students','manage'].includes(a)){
+        setMenu(false)
+        window.scrollTo(0,0)
+        return
+      }
+      return go(a)
+    }
     if(a==='course'||a==='course-mock')return go(a==='course'?'practice':'mock',{courseId:id})
-    if(a==='menu')setMenu(!document.body.classList.contains('open'))
+    if(a==='menu')setMenu(!document.body.classList.contains('open'),b)
     if(a==='sync'){
-      restore=busyButton(b,b.id==='sync'?undefined:'Checking for updates…')
+      restore=busyButton(b,b.closest('#sync')?'Retrying…':'Checking for updates…')
       return await sync(true)
     }
     if(a==='warm')return go('practice',{courseId:$('#quick').value,quick:true})
@@ -408,7 +500,7 @@ async function main(){
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})
     window.addEventListener('online',()=>{if(!store.session?.local)sync()})
     window.addEventListener('offline',()=>{
-      if(!store.session?.local)syncStatus('Offline. Keep this tab open. Changes will retry when connected.')
+      if(!store.session?.local)reportSync('Offline. Keep this tab open. Changes will retry when connected.')
     })
     if(locked)return
     syncTimer=setInterval(()=>{
