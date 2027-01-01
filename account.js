@@ -3,7 +3,7 @@ import {
   takeInvite, inspectInvite, acceptInvite
 } from './transport.js'
 import { json, flush } from './data.js'
-import { e, icon, confirm, toast } from './ui.js'
+import { e, icon, confirm, toast, busyButton, inlineLoading } from './ui.js'
 
 const nextKey = () => 'prepdeck:account:' + storageScope()
 const accountRoute = () => location.hash === '#admin'
@@ -19,7 +19,7 @@ async function verifyOwner() {
   await signIn()
 }
 const feedback = (root, message, ok = false) => {
-  const el = root.querySelector('[role=status]')
+  const el = root.querySelector('.account-status') || root.querySelector('[role=status]')
   el.textContent = message
   el.classList.toggle('account-ok', ok)
 }
@@ -52,8 +52,8 @@ function entry(root, heading, detail, controls, error = '') {
       <div class="entry-note"><h2>Make every question count.</h2>
       <p>Practice by topic, take a timed mock exam and revisit the questions you missed.</p></div>
     </div>
-    <div class="entry-body"><div><h1>${e(heading)}</h1><p class="muted">${e(detail)}</p></div>
-      <p class="account-status" role="status">${e(error)}</p>
+    <div class="entry-body"><div><h1>${e(heading)}</h1>${detail ? `<p class="muted">${e(detail)}</p>` : ''}</div>
+      ${detail || error ? `<p class="account-status" role="status">${e(error)}</p>` : ''}
       ${controls}
     </div></section></div>`
 }
@@ -64,7 +64,7 @@ export async function prepareInvite(root) {
     const token = takeInvite()
     if (!token) return false
     sessionStorage.removeItem(nextKey())
-    entry(root, 'Student invitation', 'Checking your invitation…', '')
+    entry(root, 'Student invitation', '', inlineLoading('Checking your invitation…'))
     const { username } = await inspectInvite(token)
     entry(root, 'Set your password', 'Use your invitation to sign in as a student.', `
       <form method="post" class="stack">
@@ -88,15 +88,13 @@ export async function prepareInvite(root) {
         repeat.focus()
         return
       }
-      submit.disabled = true
-      submit.textContent = 'Signing in…'
+      const restore = busyButton(submit, 'Signing in…')
       feedback(root, '')
       try {
         await acceptInvite(token, password.value)
       } catch (err) {
         feedback(root, err.message)
-        submit.disabled = false
-        submit.textContent = 'Save password and sign in'
+        restore()
         password.focus()
       } finally { password.value = repeat.value = '' }
     }
@@ -120,9 +118,8 @@ function passwordLogin(root, student) {
     event.preventDefault()
     if (submit.disabled) return
     const { username, password } = form.elements
-    submit.disabled = true
+    const restore = busyButton(submit, 'Signing in…')
     for (const control of controls) control.disabled = true
-    submit.textContent = 'Signing in…'
     feedback(root, '')
     try {
       if (student) {
@@ -134,9 +131,8 @@ function passwordLogin(root, student) {
       }
     } catch (err) {
       feedback(root, err.message)
-      submit.disabled = false
+      restore()
       for (const control of controls) control.disabled = false
-      submit.textContent = student ? 'Student sign-in' : 'Admin sign-in'
       password.focus()
     } finally { password.value = '' }
   }
@@ -169,7 +165,10 @@ export async function loginScreen(root, configured, error) {
   const part = root.querySelector('.password-entry')
   const buttons = root.querySelectorAll('[data-mode]')
   owner.onclick = async () => {
-    try { await signIn() } catch (err) { feedback(root, err.message) }
+    const restore = busyButton(owner, 'Opening GitHub…')
+    try { await signIn() }
+    catch (err) { feedback(root, err.message) }
+    finally { restore() }
   }
   if (setup) return
   let selected
@@ -199,6 +198,7 @@ export async function loginScreen(root, configured, error) {
       }
       return
     }
+    help.innerHTML = inlineLoading('Checking sign-in options…')
     try {
       const { salt } = await json('/api/admin')
       if (selected !== mode) return
@@ -220,7 +220,7 @@ export async function loginScreen(root, configured, error) {
 const save = body => json('/api/admin', { method:'PUT', headers:{ 'Content-Type':'application/json' },
   body:JSON.stringify(body), redirect:'error' })
 export async function adminPanel(panel, scroll = false, success = '') {
-  panel.innerHTML = '<h2>Admin sign-in</h2><p class="muted">Checking sign-in options…</p>'
+  panel.innerHTML = '<h2>Admin sign-in</h2>' + inlineLoading('Checking sign-in options…')
   if (scroll) requestAnimationFrame(() => panel.scrollIntoView({ block:'center' }))
   try {
     const { username, canManage } = await json('/api/admin')
@@ -241,7 +241,12 @@ export async function adminPanel(panel, scroll = false, success = '') {
     const verify = panel.querySelector('#verify-admin')
     if (success) feedback(panel, success, true)
     if (verify) {
-      verify.onclick = () => verifyOwner().catch(err => feedback(panel, err.message))
+      verify.onclick = async () => {
+        const restore = busyButton(verify, 'Opening GitHub…')
+        try { await verifyOwner() }
+        catch (err) { feedback(panel, err.message) }
+        finally { restore() }
+      }
       return
     }
     const form = panel.querySelector('form')
@@ -257,8 +262,11 @@ export async function adminPanel(panel, scroll = false, success = '') {
     const disable = panel.querySelector('#disable-admin')
     if (disable) disable.onclick = async () => {
       if (!await confirm('Disable password sign-in?', 'Password sessions will end. You can still sign in with GitHub.', 'Disable')) return
+      const restore = busyButton(disable, 'Disabling…')
+      edit.disabled = true
       try { await save({disable:true}); await adminPanel(panel, false, 'Password sign-in disabled.') }
       catch (err) { await adminPanel(panel); feedback(panel, err.message) }
+      finally { restore(); edit.disabled = false }
     }
     form.onsubmit = async event => {
       event.preventDefault()
@@ -269,7 +277,7 @@ export async function adminPanel(panel, scroll = false, success = '') {
       if (password.value !== repeat.value) return feedback(panel, 'The passwords do not match.')
       const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
         .replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
-      submit.disabled = true
+      const restore = busyButton(submit, 'Saving password…')
       form.querySelector('#cancel-admin').disabled = true
       try {
         const proof = await passwordProof(password.value, salt)
@@ -279,7 +287,7 @@ export async function adminPanel(panel, scroll = false, success = '') {
       } catch (err) {
         await adminPanel(panel)
         feedback(panel, err.message)
-      } finally { form.reset() }
+      } finally { restore(); form.reset() }
     }
   } catch {
     panel.innerHTML = '<h2>Admin sign-in</h2><p role="status">Couldn’t load sign-in options. Try again in a moment.</p><div><button class="btn">Retry</button></div>'

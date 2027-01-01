@@ -1,4 +1,5 @@
 import { courses, questions, put, value, row, imageSource, upload, json } from './data.js'
+import { busyButton } from './ui.js'
 
 const view = { courseId: null, testId: null, archived: false, search: '', page: 0 }
 const uid = () => 'user-' + crypto.randomUUID()
@@ -44,7 +45,7 @@ function formDialog(ui, title, fields, action, onSave) {
     event.preventDefault()
     if (form.dataset.busy) return
     const submit = form.querySelector('[type="submit"]')
-    submit.disabled = true
+    const restore = busyButton(submit, 'Saving…')
     form.dataset.busy = 'true'
     error.hidden = true
     try { await onSave(new FormData(form)) }
@@ -53,7 +54,7 @@ function formDialog(ui, title, fields, action, onSave) {
       error.hidden = false
       error.scrollIntoView({ block: 'nearest' })
     } finally {
-      submit.disabled = false
+      restore()
       delete form.dataset.busy
     }
   }
@@ -119,8 +120,8 @@ function blockEditor(node, label, blocks, ui, canUpload = false) {
         '</div></div>'
     }).join('') + '<div class="actions"><button type="button" class="btn small ghost" data-more>' +
       icon('plus') + ' Add block</button>' + (canUpload
-        ? '<label class="btn small ghost">' + icon('image') + ' Add image' +
-          '<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden></label>' : '') + '</div>'
+        ? '<button type="button" class="btn small ghost" data-upload>' + icon('image') + ' Add image</button>' +
+          '<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden>' : '') + '</div>'
     node.querySelectorAll('[data-idx]').forEach((section, i) => {
       const b = blocks[i]
       section.querySelector('textarea').oninput = event => { b.text = event.target.value }
@@ -145,12 +146,18 @@ function blockEditor(node, label, blocks, ui, canUpload = false) {
       paint()
       node.querySelector('[data-idx="' + (blocks.length - 1) + '"] textarea').focus()
     }
-    if (canUpload) node.querySelector('[type="file"]').onchange = async event => {
+    if (!canUpload) return
+    const picker = node.querySelector('[type="file"]')
+    const addImage = node.querySelector('[data-upload]')
+    addImage.onclick = () => { if (!form.dataset.busy) picker.click() }
+    picker.onchange = async event => {
       const file = event.target.files[0]
       if (!file || form.dataset.busy) return
       const submit = form.querySelector('[type="submit"]')
+      const restore = busyButton(addImage, 'Uploading…')
       submit.disabled = true
       form.dataset.busy = 'true'
+      form.querySelector('[role="alert"]').hidden = true
       try {
         const path = await upload(file)
         blocks.push({ text: '', images: [path] })
@@ -162,6 +169,7 @@ function blockEditor(node, label, blocks, ui, canUpload = false) {
         alert.textContent = err.message
         alert.scrollIntoView({ block: 'nearest' })
       } finally {
+        restore()
         delete form.dataset.busy
         submit.disabled = false
       }
@@ -271,11 +279,13 @@ async function historyDialog(q, test, ui) {
   show()
   dialog.querySelector('[data-done]').onclick = () => ui.close()
   restore.onclick = async () => {
-    restore.disabled = true
+    const reset = busyButton(restore, 'Restoring…')
+    select.disabled = true
     try {
       const item = revisions[Number(select.value)].value
       await commit(ui, 'question', { ...edited(item), hidden: !!q.hidden }, q.version, 'Version restored.')
-    } catch (err) { ui.toast(err.message); show() }
+    } catch (err) { ui.toast(err.message) }
+    finally { reset(); select.disabled = false }
   }
 }
 
@@ -347,9 +357,10 @@ export async function manage(root, ui) {
   }
   root.onclick = async event => {
     const target = event.target.closest('[data-manage]')
-    if (!target) return
+    if (!target || target.disabled) return
     const command = target.dataset.manage
     const item = list.find(x => x.id === target.closest('[data-item]')?.dataset.item)
+    let restore
     try {
       if (item && seenVersions.get(item.id) !== (row(kind, item.id)?.version || 0)) {
         await ui.rerender()
@@ -362,7 +373,10 @@ export async function manage(root, ui) {
       }
       if (command === 'back') return await navigate(test ? course.id : null, null)
       if (command === 'active' || command === 'archived') return await navigate(course?.id, test?.id, command === 'archived')
-      if (command === 'open') return await navigate(course?.id || item.id, course ? item.id : null)
+      if (command === 'open') {
+        restore = busyButton(target, 'Opening…')
+        return await navigate(course?.id || item.id, course ? item.id : null)
+      }
       if (command === 'practice') return await ui.go('practice', { courseId: item.id })
       if (command === 'reorder') {
         const active = library.filter(c=>!c.hidden)
@@ -380,14 +394,19 @@ export async function manage(root, ui) {
         if (test) questionDialog(item, test, list, ui)
         else detailsDialog(kind, item, course, ui)
       }
-      if (command === 'history') return await historyDialog(item, test, ui)
+      if (command === 'history') {
+        restore = busyButton(target, 'Opening…')
+        return await historyDialog(item, test, ui)
+      }
       if (command === 'archive' || command === 'recover') {
         const expected = row(kind, item.id)?.version || 0
         const hide = command === 'archive'
         if (hide && !await ui.confirm('Archive this ' + kind + '?',
           'It will be hidden from new study sessions. You can restore it from Archived. Saved attempts stay available.', 'Archive')) return
+        restore = busyButton(target, hide ? 'Archiving…' : 'Restoring…')
         await commit(ui, kind, { ...override(kind, item), hidden: hide }, expected, hide ? 'Archived.' : 'Restored.')
       }
     } catch (err) { ui.toast(err.message) }
+    finally { restore?.() }
   }
 }
