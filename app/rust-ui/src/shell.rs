@@ -14,7 +14,7 @@ thread_local! {
 }
 
 const NAV: [(&str, &str, &str); 9] = [
-    ("home", "Overview", "home"),
+    ("home", "Library", "book"),
     ("practice", "Practice", "target"),
     ("mock", "Mock exams", "mock"),
     ("bookmark", "Bookmarks", "bookmark"),
@@ -27,7 +27,7 @@ const NAV: [(&str, &str, &str); 9] = [
 
 fn heading(page: &str) -> &'static str {
     match page {
-        "home" => "Study dashboard",
+        "home" => "Course library",
         "result" => "Session results",
         _ => NAV
             .iter()
@@ -48,7 +48,7 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
         "manage" => !student,
         _ => true,
     }).map(|(id,label,symbol)| {
-        let group=match id{"home"=>Some("Workspace"),"manage"=>Some("Library"),_=>None};
+        let group=match id{"home"=>Some("Study"),"manage"=>Some("Administration"),_=>None};
         view!{
             {group.map(|n|view!{<div class="nav-label">{n}</div>})}
             <button type="button" class="nav-link" data-action=id
@@ -56,6 +56,14 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
               {icon(symbol)}{label}{(id=="bookmark").then(||view!{<span id="countSaved"></span>})}
             </button>
         }
+    }).collect_view();
+    let shortcuts = [
+        ("home", "Library", "book"), ("practice", "Practice", "target"), ("mock", "Mock", "mock"),
+        ("history", "History", "history"), ("menu", "More", "menu"),
+    ].into_iter().map(|(id,label,glyph)| view!{
+        <button type="button" data-action=id aria-current=move ||page.with(|p|(p==id).then_some("page"))>
+          {icon(glyph)}<span>{label}</span>
+        </button>
     }).collect_view();
     view! {
         <div id="scrim" data-action="menu"></div>
@@ -67,7 +75,7 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
             {icon("chevron")}</button></div>
         </aside>
         <main><div class="container">
-          <div class="mobile"><button aria-label="Menu" class="iconBtn" data-action="menu">{icon("menu")}</button><b>"Prepdeck"</b></div>
+          <div class="mobile"><button aria-label="Menu" class="iconBtn" data-action="menu">{icon("menu")}</button><b><img src="./mark.svg" width="27" height="27" alt=""/>"Prepdeck"</b></div>
           <header><h1>{move||page.with(|p|heading(p))}</h1>
             <div class="head-meta"><button id="sync" data-action="sync"></button><span class="date">{icon("cal")}{date}</span></div>
           </header>
@@ -76,6 +84,7 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
           </section>
           <section id="content" hidden=move ||page.with(|p|p=="home")></section>
         </div></main>
+        <nav class="study-dock" aria-label="Study shortcuts">{shortcuts}</nav>
     }
 }
 
