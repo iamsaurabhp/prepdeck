@@ -32,6 +32,7 @@ pub struct Dashboard {
     student: bool,
     courses: Vec<Course>,
     favorite: String,
+    practice_size: u32,
     resume: Option<Resume>,
     completed: u32,
     correct: u64,
@@ -83,6 +84,43 @@ impl IndexedCourse {
     }
 }
 
+// Owned by the signed-in shell. Filters survive route changes, never logout
+// or a new tab. Store the first result index so rotation won't lose its page.
+#[derive(Clone, Copy)]
+pub(crate) struct LibraryState {
+    query: RwSignal<String>,
+    order: RwSignal<String>,
+    category: RwSignal<&'static str>,
+    offset: RwSignal<usize>,
+}
+
+impl LibraryState {
+    pub(crate) fn new() -> Self {
+        Self {
+            query: RwSignal::new(String::new()),
+            order: RwSignal::new("default".to_owned()),
+            category: RwSignal::new("All"),
+            offset: RwSignal::new(0),
+        }
+    }
+}
+
+fn page_size() -> usize {
+    if window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.) <= 1020. {
+        6
+    } else {
+        12
+    }
+}
+
+fn result_page(offset: usize, matches: usize, size: usize) -> usize {
+    offset.min(matches.saturating_sub(1)) / size
+}
+
+fn totals(index: &[IndexedCourse], ids: &[usize]) -> (usize, u64) {
+    (ids.len(), ids.iter().map(|&i| u64::from(index[i].course.count)).sum())
+}
+
 fn ordered_ids(index: &[IndexedCourse], order: &str) -> Vec<usize> {
     let mut ids: Vec<_> = (0..index.len()).collect();
     match order {
@@ -116,6 +154,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quick_options_distinguish_matching_codes_and_respect_the_available_count() {
+        let row = |title: &str,count| IndexedCourse::new(Course {
+            id:title.into(), code:"CKA".into(), title:title.into(), instructor:"Ana".into(),
+            count, tests:1, seen:0, last:0, latest:None,
+        });
+        let rows = [row("Exam",36),row("Lab",2),row("Empty",0)];
+        let options = quick_options(&rows, 5);
+        assert_eq!(options[0].1, "CKA · Ana · Exam");
+        assert_eq!(options[1].1, "CKA · Ana · Lab");
+        assert_eq!(options.iter().map(|c|c.2).collect::<Vec<_>>(), [5,2,0]);
+    }
+
+    #[test]
     fn searching_preserves_original_ids_and_stable_sort_order() {
         let row = |code: &str, title: &str, last| IndexedCourse::new(Course {
             id: code.into(), code: code.into(), title: title.into(), instructor: "Ana Gómez".into(),
@@ -132,6 +183,16 @@ mod tests {
         assert_eq!(matching_ids(&rows, &recent, "All", ""), [2, 3, 0, 1]);
         assert_eq!(matching_ids(&rows, &recent, "AWS", "gómez  sa system"), [2, 0]);
         assert!(matching_ids(&rows, &recent, "Kubernetes", "system").is_empty());
+        assert_eq!(totals(&rows, &matching_ids(&rows, &recent, "AWS", "system")), (2, 2));
+        assert_eq!(totals(&rows, &[]), (0, 0));
+    }
+
+    #[test]
+    fn resized_and_reduced_lists_keep_the_anchor_on_a_valid_page() {
+        assert_eq!(result_page(18, 30, 6), 3);
+        assert_eq!(result_page(18, 30, 12), 1);
+        assert_eq!(result_page(18, 12, 6), 1);
+        assert_eq!(result_page(18, 0, 12), 0);
     }
 }
 
@@ -169,7 +230,7 @@ fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
           <span class=format!("book-cover {class}") aria-hidden="true"><span>{word}{word.is_empty().then(||icon("book"))}</span></span>
           <div class="course-title">
             <div class="course-key">{c.code.clone()}{state.map(|s|view!{<span>{s}</span>})}</div>
-            <h3><button type="button" class="course-name" data-id=c.id.clone() data-action="course">{title}</button></h3>
+            <h3><button type="button" class="course-name" data-id=c.id.clone() data-action="course" disabled=c.count==0>{title}</button></h3>
             <div class="byline">{byline}</div>
           </div>
           <div class="course-volume">
@@ -187,22 +248,35 @@ fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
     }
 }
 
-fn study_action(data: &Dashboard) -> impl IntoView + use<> {
-    let ready: Vec<_> = data.courses.iter().filter(|c| c.count > 0).collect();
-    let selected = ready
-        .iter()
-        .find(|c| c.id == data.favorite)
-        .or_else(|| ready.first());
-    let warm_count = RwSignal::new(selected.map(|c| c.count.min(10)).unwrap_or_default());
+fn quick_options(index: &[IndexedCourse], size: u32) -> Vec<(String, String, u32)> {
     let mut codes = HashMap::new();
-    for c in &ready {
-        *codes.entry(&c.code).or_insert(0u32) += 1;
+    for row in index.iter().filter(|row|row.course.count > 0) {
+        *codes.entry(&row.course.code).or_insert(0u32) += 1;
     }
-    let sizes: HashMap<_, _> = ready
-        .iter()
-        .map(|c| (c.id.clone(), c.count.min(10)))
-        .collect();
-    let body = if let Some(a) = data.resume.clone() {
+    let mut labels = HashMap::new();
+    let mut options: Vec<_> = index.iter().map(|row| {
+        let c = &row.course;
+        let label = if c.count > 0 && codes[&c.code] > 1 && !c.instructor.is_empty() {
+            format!("{} · {}", c.code, c.instructor.split(" and ").next().unwrap_or_default())
+        } else if c.count > 0 && codes[&c.code] > 1 {
+            format!("{} · {}", c.code, c.title)
+        } else {
+            c.code.clone()
+        };
+        if c.count > 0 { *labels.entry(label.clone()).or_insert(0u32) += 1; }
+        (c.id.clone(), label, c.count.min(size))
+    }).collect();
+    for (row, (_, label, count)) in index.iter().zip(&mut options) {
+        if *count > 0 && labels[label] > 1 {
+            label.push_str(" · ");
+            label.push_str(&row.course.title);
+        }
+    }
+    options
+}
+
+fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtered: Memo<Vec<usize>>) -> impl IntoView {
+    let body = if let Some(a) = data.resume {
         view!{
             <div class="session-copy">
               <div class="session-kicker">"Continue studying"</div>
@@ -218,34 +292,40 @@ fn study_action(data: &Dashboard) -> impl IntoView + use<> {
               <button class="btn primary" data-action="resume" aria-label="Resume session" data-id=a.id>"Resume "{icon("arrow")}</button>
             </div>
         }.into_any()
-    } else if let Some(default) = selected {
-        let options = ready
-            .iter()
-            .map(|c| {
-                let mut label = c.code.clone();
-                if codes[&c.code] > 1 {
-                    label.push_str(" · ");
-                    label.push_str(if c.instructor.is_empty() {
-                        &c.title
-                    } else {
-                        c.instructor.split(" and ").next().unwrap_or_default()
-                    });
-                }
-                view! {<option value=c.id.clone() selected=c.id==default.id>{label}</option>}
-            })
-            .collect_view();
-        view!{
-            <div class="session-copy">
-              <h2>"Quick practice"</h2>
-              <p>{move ||format!("{} random {} with instant feedback",warm_count.get(),if warm_count.get()==1{"question"}else{"questions"})}</p>
-            </div>
-            <div class="session-controls">
-              <select aria-label="Quick practice course" id="quick" on:change=move |ev|{
-                 if let Some(size)=sizes.get(&event_target_value(&ev)){warm_count.set(*size)}
-              }>{options}</select>
-              <button class="btn primary" data-action="warm">"Start practice "{icon("arrow")}</button>
-            </div>
-        }.into_any()
+    } else if index.with_value(|rows|rows.iter().any(|row|row.course.count>0)) {
+        let options = index.with_value(|rows|quick_options(rows, data.practice_size));
+        let sizes: HashMap<_,_> = options.iter().map(|(id,_,count)|(id.clone(),*count)).collect();
+        let sizes = StoredValue::new(sizes);
+        let selected = RwSignal::new(data.favorite);
+        // Rebuild only on a change of matching courses, never on pagination or a manual selection.
+        let controls = move || filtered.with(|ids| {
+            let mut ready = ids.iter().map(|&i| &options[i]).filter(|(_,_,count)| *count > 0);
+            let Some(first) = ready.clone().next() else {
+                return view! {<p class="muted">"No practice questions match these filters."</p>}.into_any();
+            };
+            let default = selected.with_untracked(|id| ready.clone().find(|item|item.0==*id)).unwrap_or(first);
+            let warm_count = RwSignal::new(default.2);
+            let choices = ready.by_ref().map(|(id,label,_)| {
+                view! {<option value=id.clone() selected=*id==default.0>{label.clone()}</option>}
+            }).collect_view();
+            view!{
+              <div class="session-copy">
+                <h2>"Quick practice"</h2>
+                <p>{move ||format!("{} random {} with instant feedback",warm_count.get(),if warm_count.get()==1{"question"}else{"questions"})}</p>
+              </div>
+              <div class="session-controls">
+                <select aria-label="Quick practice course" id="quick" on:change=move |ev|{
+                    let id = event_target_value(&ev);
+                    if let Some(size)=sizes.with_value(|m|m.get(&id).copied()){
+                        warm_count.set(size);
+                        selected.set(id);
+                    }
+                }>{choices}</select>
+                <button class="btn primary" data-action="warm">"Start practice "{icon("arrow")}</button>
+              </div>
+            }.into_any()
+        });
+        view! { {controls} }.into_any()
     } else if data.student {
         view! {<h2>"Waiting for questions"</h2><p>"Your courses have no available questions yet."</p>}.into_any()
     } else {
@@ -257,9 +337,9 @@ fn study_action(data: &Dashboard) -> impl IntoView + use<> {
 }
 
 // Search and sorting cover the whole library. Only mount the cards in view.
-fn pager(page: RwSignal<usize>, pages: Memo<usize>, bottom: bool) -> impl IntoView {
+fn pager(offset: RwSignal<usize>, size: RwSignal<usize>, page: Memo<usize>, pages: Memo<usize>, bottom: bool) -> impl IntoView {
     let change = move |next: usize| {
-        page.set(next.min(pages.get_untracked().saturating_sub(1)));
+        offset.set(next.min(pages.get_untracked().saturating_sub(1)) * size.get_untracked());
         if bottom {
             if let Some(library) = document().get_element_by_id("library") {
                 library.scroll_into_view();
@@ -303,30 +383,36 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
     }
     let in_progress=data.resume.is_some();
     let expanded=RwSignal::new(false);
-    let action = study_action(&data);
-    let total = data.courses.iter().map(|c| c.count as u64).sum();
+    let mut data = data;
+    let completed = data.completed.to_string();
     let accuracy = if data.answered == 0 {
         "—".to_owned()
     } else {
         format!("{}%", percent(data.correct, data.answered))
     };
     let count = data.courses.len();
-    let query = RwSignal::new(String::new());
-    let order = RwSignal::new(String::new());
-    let category = RwSignal::new("All");
-    let page = RwSignal::new(0usize);
-    let size = if window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.) <= 1020. {
-        6
-    } else {
-        12
-    };
-    let index: Vec<_> = data.courses.into_iter().map(IndexedCourse::new).collect();
+    let LibraryState { query, order, category, offset } = expect_context::<LibraryState>();
+    let selected = order.get_untracked();
+    let size = RwSignal::new(page_size());
+    let resize = window_event_listener_untyped("resize", move |_| {
+        let next = page_size();
+        if next != size.get_untracked() {
+            size.set(next);
+        }
+    });
+    on_cleanup(move || resize.remove());
+    let index: Vec<_> = std::mem::take(&mut data.courses).into_iter().map(IndexedCourse::new).collect();
+    let saved = category.get_untracked();
+    if saved != "All" && !index.iter().any(|c| c.group == saved) {
+        category.set("All");
+        offset.set(0);
+    }
     let tracks = ["All","AWS","Google Cloud","Kubernetes","Claude","Other"];
     let tabs = tracks.into_iter().filter_map(|group| {
         let n = if group=="All" { count } else { index.iter().filter(|c|c.group==group).count() };
         let short = match group { "Google Cloud" => "GCP", "Kubernetes" => "K8s", _ => group };
         (n>0).then(||view! {
-          <button type="button" title=group aria-label=format!("{group} ({n})") aria-pressed=move||if category.get()==group {"true"} else {"false"} on:click=move|_|{page.set(0);category.set(group)}>
+          <button type="button" title=group aria-label=format!("{group} ({n})") aria-pressed=move||if category.get()==group {"true"} else {"false"} on:click=move|_|{offset.set(0);category.set(group)}>
             <span class="track-full">{group}</span><span class="track-short">{short}</span><span class="track-total">{n}</span>
           </button>
         })
@@ -337,11 +423,15 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
     }));
     let filtered = Memo::new(move |_| index.with_value(|rows| {
         let tab = category.get();
-        ordered.with(|ids| query.with(|term| matching_ids(rows, ids, tab, term)))
+        ordered.with(|ids| query.with(|term| matching_ids(rows, ids, tab, &term.to_lowercase())))
     }));
-    let pages = Memo::new(move |_| filtered.with(|ids| ids.len().div_ceil(size)));
+    let action = study_action(data, index, filtered);
+    let stats = Memo::new(move |_| filtered.with(|ids| index.with_value(|rows| totals(rows, ids))));
+    let pages = Memo::new(move |_| stats.get().0.div_ceil(size.get()));
+    let page = Memo::new(move |_| result_page(offset.get(), stats.get().0, size.get()));
     // Changes to other pages should not rebuild the visible cards.
     let visible = Memo::new(move |_| filtered.with(|ids| {
+        let size = size.get();
         let start = (page.get() * size).min(ids.len());
         ids[start..(start + size).min(ids.len())].to_vec()
     }));
@@ -356,23 +446,26 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
         <div class="library-layout">
           <div class="library-main">
             <div class="library-tools" id="library">
-              <div class="library-size">{count}{if count==1{" course"}else{" courses"}}<span>" · "{grouped(total)}" questions"</span></div>
-              {pager(page,pages,false)}
+              <div class="library-size" role="status" aria-atomic="true">{move || {
+                  let (count, total) = stats.get();
+                  view!{ {count}{if count==1{" course"}else{" courses"}}<span>" · "{grouped(total)}{if total==1{" question"}else{" questions"}}</span> }
+              }}</div>
+              {pager(offset,size,page,pages,false)}
               <div class="filters">
             <label class="search">{icon("search")}<input type="search" placeholder="Search courses" aria-label="Search courses"
-              on:input=move |ev|{page.set(0);query.set(event_target_value(&ev).trim().to_lowercase())}/></label>
+              prop:value=query.get_untracked() on:input=move |ev|{offset.set(0);query.set(event_target_value(&ev))}/></label>
             <label class="course-sort">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 7h16M7 12h10M10 17h4"/>
             </svg>
-            <select id="sort" aria-label="Sort courses" on:change=move |ev|{page.set(0);order.set(event_target_value(&ev))}>
-              <option value="default">"Sort"</option><option value="name">"Name A–Z"</option><option value="recent">"Recently studied"</option>
-              <option value="started">"Started only"</option><option value="new">"Not started"</option>
+            <select id="sort" aria-label="Sort courses" on:change=move |ev|{offset.set(0);order.set(event_target_value(&ev))}>
+              <option value="default" selected=selected=="default">"Sort"</option><option value="name" selected=selected=="name">"Name A–Z"</option><option value="recent" selected=selected=="recent">"Recently studied"</option>
+              <option value="started" selected=selected=="started">"Started only"</option><option value="new" selected=selected=="new">"Not started"</option>
             </select></label>
         </div></div>
         <div class="course-tabs" role="group" aria-label="Filter courses by certification">{tabs}</div>
         <div id="cards" class="course-list">{cards}</div>
-        {pager(page,pages,true)}
+        {pager(offset,size,page,pages,true)}
           </div>
           <aside class="study-desk" class:continued=in_progress class:expanded=move || expanded.get() aria-label="My study">
             <button type="button" class="desk-toggle" aria-controls="desk-tools"
@@ -385,11 +478,9 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
               <div class="progress-summary">
                 <div class="progress-title"><h2>"Progress"</h2><button type="button" data-action="chart">"Analytics"{icon("chevron")}</button></div>
                 <div class="library-stats">
-                  {stat("check","Completed",data.completed.to_string())}
+                  {stat("check","Completed",completed)}
                   {stat("target","Accuracy",accuracy)}
                 </div>
-                <button class="desk-link" data-action="history">{icon("history")}"Study history"{icon("chevron")}</button>
-                <button class="desk-link" data-action="bookmark">{icon("bookmark")}"Bookmarks"{icon("chevron")}</button>
               </div>
             </div>
           </aside>

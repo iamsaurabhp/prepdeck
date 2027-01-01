@@ -41,6 +41,7 @@ fn heading(page: &str) -> &'static str {
 fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView {
     let page = RwSignal::new("home".to_owned());
     let dashboard = RwSignal::<Option<Dashboard>>::new(None);
+    provide_context(crate::dashboard::LibraryState::new());
     APP.set(Some(Shell { page, dashboard }));
     let initial = login.chars().take(1).collect::<String>().to_uppercase();
     let nav=NAV.into_iter().filter(|(id,_,_)| match *id {
@@ -66,18 +67,22 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
         </button>
     }).collect_view();
     view! {
-        <div id="scrim" data-action="menu"></div>
+        <button type="button" class="skip-content" data-action="skip">"Skip to content"</button>
+        <div id="scrim" data-action="menu" aria-hidden="true"></div>
         <aside id="rail">
-          <button type="button" class="brand" data-action="home"><img src="./mark.svg" width="36" height="36" alt=""/>"Prepdeck"</button>
+          <div class="rail-head">
+            <button type="button" class="brand" data-action="home"><img src="./mark.svg" width="36" height="36" alt=""/>"Prepdeck"</button>
+            <button type="button" class="rail-close" data-action="menu" aria-label="Close menu"><span aria-hidden="true">"×"</span></button>
+          </div>
           <nav aria-label="Main navigation">{nav}</nav>
-          <div class="rail-tail"><button type="button" class="profile" data-action="settings">
+          <div class="rail-tail"><div class="profile">
             <span class="avatar">{initial}</span><span><b>{login}</b><small>{if local{"Local profile"}else if student{"Student"}else{"Administrator"}}</small></span>
-            {icon("chevron")}</button></div>
+          </div></div>
         </aside>
-        <main><div class="container">
+        <main tabindex="-1"><div class="container">
           <div class="mobile"><button aria-label="Menu" class="iconBtn" data-action="menu">{icon("menu")}</button><b><img src="./mark.svg" width="27" height="27" alt=""/>"Prepdeck"</b></div>
           <header><h1>{move||page.with(|p|heading(p))}</h1>
-            <div class="head-meta"><button id="sync" data-action="sync"></button><span class="date">{icon("cal")}{date}</span></div>
+            <div class="head-meta"><span id="sync" role="status" aria-atomic="true"></span><span class="date">{icon("cal")}{date}</span></div>
           </header>
           <section id="overview" class="stack view" hidden=move ||page.with(|p|p!="home")>
             {move||dashboard.get().map(|data|view!{<Overview data=data/>})}
