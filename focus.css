@@ -27,6 +27,33 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
 .focus-map .qnums button{min-height:40px}
 .focus-map .qnums .here{outline-offset:0}
 .focus-map .qnums button:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.focus-map>.stack,.panel.navigator{gap:12px}
+.focus-map .time{align-self:flex-end;font-variant-numeric:tabular-nums}
+[data-map]{container-type:inline-size;display:grid;gap:10px;min-width:0}
+.map-filters{
+  display:flex;align-items:stretch;padding:3px;gap:2px;
+  background:var(--subtle);border:1px solid var(--hairline);border-radius:10px
+}
+.map-filters button{
+  display:flex;flex:1 0 auto;flex-direction:column-reverse;justify-content:center;align-items:center;
+  min-height:48px;min-width:44px;padding:4px 2px;border-radius:7px;gap:1px;
+  color:var(--muted);font-size:12px;font-weight:520;line-height:1.25
+}
+.map-filters span{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+.map-filters button:hover{color:var(--ink);background:var(--panel)}
+.map-filters button[aria-pressed=true]{color:var(--accent);background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent)}
+.map-filters button:focus-visible{outline-offset:0}
+.map-empty{text-align:center;font-size:14px;color:var(--muted);padding:14px 0}
+.qnums .skipped{border-style:dashed;border-color:var(--muted)}
+.navigator .qnums{max-height:clamp(90px,100dvh - 250px,58dvh)}
+@container (max-width:250px){
+  .map-filters:has(>:nth-child(4)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .map-filters button{font-size:11px;min-height:44px}
+}
+@container (min-width:410px){
+  .map-filters button{flex-direction:row;gap:6px;min-height:40px;font-size:13px}
+  .map-filters span{font-size:14px}
+}
 
 /* A single-column quiz uses the same question map as focus mode. */
 @media(max-width:1020px){
@@ -76,7 +103,7 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
     padding:16px
   }
   .focus-map>.stack{gap:12px}
-  .focus-map .qnums{max-height:clamp(84px,90dvh - 185px,60dvh);overscroll-behavior:contain}
+  .focus-map .qnums{max-height:clamp(84px,90dvh - 224px,60dvh);overscroll-behavior:contain}
   .focus-map [data-q=close-map]{min-height:40px}
 }
 @media(max-width:760px){
@@ -116,7 +143,7 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
   .builder form:has(input[type=number]:focus) .setup-launch{position:static}
   .focus-map{padding:10px 14px}
   .focus-map>.stack{gap:6px}
-  .focus-map .qnums{max-height:clamp(75px,88dvh - 124px,60dvh)}
+  .focus-map .qnums{max-height:clamp(75px,90dvh - 178px,60dvh)}
 }
 @media(max-height:280px){
   .in-quiz .quiz-head,.quiz-main>.quiz-actions,.builder .setup-launch{position:static}
