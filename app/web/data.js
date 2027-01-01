@@ -1,6 +1,8 @@
 import {request,split,storageScope} from './transport.js'
 import {mergeQuestion} from './engine.js'
 export const store={ session:null, catalog:null, rows:new Map(), tests:new Map(), loading:new Map() }
+const cacheLimit=12
+const sourceRequests=new Map(), testRequests=new Map()
 const pending=new Map()
 let chain=Promise.resolve(), change=()=>{}, prefix=''
 export const whenChanged=cb=>change=cb
@@ -190,7 +192,7 @@ export async function closeStudy(save=false) {
   change=()=>{}
   store.session=null
   store.catalog=null
-  for(const map of [store.rows,store.loading,store.tests,conflicts])map.clear()
+  for(const map of [store.rows,store.loading,store.tests,sourceRequests,testRequests,conflicts])map.clear()
   let timer
   try {
     if(save&&pending.size)await Promise.race([
@@ -225,11 +227,16 @@ export function courses(includeArchived=false) {
     if(idx===-1)course.tests.push({...t})
     else course.tests[idx]={...course.tests[idx],...t}
   }
-  const extras=all('question').map(r=>r.value)
+  const adjustments=new Map()
+  for(const {kind,value:q} of store.rows.values()){
+    if(kind!=='question'||!q)continue
+    // A hidden addition was never in the original count, so its two changes cancel.
+    const delta=(q.added?1:0)-(q.hidden?1:0)
+    if(delta)adjustments.set(q.testId,(adjustments.get(q.testId)||0)+delta)
+  }
   for(const c of list.values()) {
     for(const t of c.tests) {
-      const edits=extras.filter(q=>q.testId===t.id)
-      t.questionCount=(t.questionsFile?t.questionCount:0)+edits.filter(q=>q.added&&!q.hidden).length-edits.filter(q=>!q.added&&q.hidden).length
+      t.questionCount=(t.questionsFile?t.questionCount:0)+(adjustments.get(t.id)||0)
     }
     if(!includeArchived)c.tests=c.tests.filter(t=>!t.hidden)
   }
@@ -241,21 +248,30 @@ export function courses(includeArchived=false) {
   }
   return visible
 }
-// Share in-flight downloads across views. A failed request must be retryable.
-function loadOnce(cache,key,load) {
+// Keep in-flight requests separate so reading a large course cannot evict a
+// download another view is waiting for. Only completed downloads count toward LRU.
+function loadOnce(cache,requests,key,load) {
   if(closing)return Promise.reject(ended())
-  if(!cache.has(key)){
-    const task=load().catch(err=>{
-      if(cache.get(key)===task)cache.delete(key)
-      throw err
-    })
-    cache.set(key,task)
+  if(cache.has(key)){
+    const data=cache.get(key)
+    cache.delete(key)
+    cache.set(key,data)
+    return data
   }
-  return cache.get(key)
+  if(!requests.has(key)){
+    const task=load().then(data=>{
+      if(closing)throw ended()
+      cache.set(key,data)
+      if(cache.size>cacheLimit)cache.delete(cache.keys().next().value)
+      return data
+    }).finally(()=>requests.delete(key))
+    requests.set(key,task)
+  }
+  return requests.get(key)
 }
 function questionSource(t) {
   if(!t.questionsFile)return []
-  return loadOnce(store.tests,t.questionsFile,async()=>{
+  return loadOnce(store.tests,sourceRequests,t.questionsFile,async()=>{
     const {questions}=await json('/bank/'+t.questionsFile)
     if(!Array.isArray(questions))throw new Error('Invalid question file.')
     return questions
@@ -263,7 +279,7 @@ function questionSource(t) {
 }
 function base(t) {
   if(!t.questionsFile)return []
-  return loadOnce(store.loading,t.id,async()=>{
+  return loadOnce(store.loading,testRequests,t.id,async()=>{
     const [qs,sols]=await Promise.all([questionSource(t),json('/bank/'+t.solutionsFile)])
     const keys=new Map(sols.solutions.map(s=>[s.questionId,s]))
     return qs.map(q=>({...mergeQuestion(q,keys.get(q.id)),testId:t.id,version:0}))

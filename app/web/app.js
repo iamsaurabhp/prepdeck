@@ -109,6 +109,7 @@ const prefs=()=>value('settings','preferences')||{}
 function applyTheme(){
   const data=document.documentElement.dataset, p=prefs()
   data.theme=p.theme==='dark'?'dark':'light'
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',data.theme==='dark'?'#151921':'#fdfcf9')
   data.font=['classic','expressive'].includes(p.font)?p.font:'modern'
   data.reading=p.reading==='large'?'large':'standard'
 }
@@ -224,6 +225,18 @@ function bookmarks(root){
   if(!list.length)return empty(root,'No bookmarks yet','Select the bookmark icon on a question to find it here later.')
   root.innerHTML=`<div class="panel rows">${list.map(({id,value:b})=>`<div class="list-row"><div class="grow"><small>${e(b.examCode)} · ${e(b.domain)}</small><h3>${e(b.title)}</h3></div>${btn('savedQ','Review','small',id)}${btn('removeSaved',icon('bookmark'),'selected iconBtn',id,'aria-label="Remove bookmark"')}</div>`).join('')}</div>`
 }
+let installOffer
+window.addEventListener('beforeinstallprompt',event=>{
+  if(!event.prompt)return
+  event.preventDefault()
+  installOffer=event
+  const button=$('#install-app')
+  if(button)button.hidden=false
+})
+window.addEventListener('appinstalled',()=>{
+  installOffer=null
+  $('#install-app')?.remove()
+})
 function settings(root,admin=false){
   const p=prefs(),local=store.session.local,drafts=conflictDrafts(),learner=student()
   root.innerHTML=`<div class="panel stack"><h2>Preferences</h2>
@@ -232,7 +245,8 @@ function settings(root,admin=false){
     <div class="grid2"><label class="field">Typography<select name="font"><option value="modern">Geist</option><option value="expressive" ${p.font==='expressive'?'selected':''}>Bricolage Grotesque &amp; Figtree</option><option value="classic" ${p.font==='classic'?'selected':''}>DM Sans</option></select></label>
     <label class="field">Question and answer text<select name="reading"><option value="standard">Standard</option><option value="large" ${p.reading==='large'?'selected':''}>Large</option></select></label></div>
     <label class="field">Preferred course<select name="favorite">${courseOptions(courses(),p.favorite)}</select></label>
-    <div><button class="btn primary">Save preferences</button></div></form></div>
+    <div class="actions"><button class="btn primary">Save preferences</button>
+    <button type="button" id="install-app" class="btn" ${installOffer?'':'hidden'}>${icon('download')} Install Prepdeck</button></div></form></div>
     ${local||learner?'':'<section id="admin-panel" class="panel stack"></section>'}
     ${learner?`<div class="panel stack"><h2>Student account</h2>
       <p>Signed in as <b>${e(store.session.user.login)}</b>. Your administrator can see your scores and assign courses. Your answers and bookmarks stay in your profile.</p>
@@ -244,6 +258,13 @@ function settings(root,admin=false){
     ${drafts.length?`<div class="panel stack"><h2>Conflicting edits</h2><p>A different browser saved changes first. You can download your ${drafts.length} local draft(s) as JSON and compare them with the current records. Apply any changes manually in the editor.</p><div>${btn('drafts','Download drafts')}</div></div>`:''}
     <div class="panel stack"><h2>Course defaults</h2><p>Set a personal target score and timer separately for each course. Targets are practice settings, not official exam results.</p><div>${btn('manage','Manage courses '+icon('arrow'))}</div></div>
     ${local?'':`<div>${btn('logout','Sign out')}</div>`}`}`
+  root.querySelector('#install-app').onclick=async ev=>{
+    if(!installOffer)return
+    const offer=installOffer
+    installOffer=null
+    ev.currentTarget.hidden=true
+    try{await offer.prompt()}catch{toast('Use your browser menu to install Prepdeck.')}
+  }
   root.querySelector('form').onsubmit=async ev=>{
     ev.preventDefault()
     const fields=Object.fromEntries(new FormData(ev.target))
@@ -269,6 +290,7 @@ async function sync(force=false) {
   try{
     const before=view==='quiz'?value('attempt',options.id):null
     const remote=await refresh()
+    previous=Date.now()
     if(expired())return
     const graded=await checkExpired(view==='quiz'?options.id:null)
     if(expired())return
@@ -352,6 +374,7 @@ async function main(){
       return wasm()
     })
     if(expired())return
+    previous=Date.now()
     if(!store.session.user){
       if(location.hash==='#students')sessionStorage.setItem('prepdeck:students','open')
       const error=loginError||(location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'')
@@ -383,12 +406,15 @@ async function main(){
     else await go('home')
     if(await checkExpired() && view==='home')await ui.rerender()
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})
-    window.addEventListener('online',()=>sync())
-    window.addEventListener('offline',()=>syncStatus('Offline. Changes will retry when connected.'))
+    window.addEventListener('online',()=>{if(!store.session?.local)sync()})
+    window.addEventListener('offline',()=>{
+      if(!store.session?.local)syncStatus('Offline. Keep this tab open. Changes will retry when connected.')
+    })
     if(locked)return
     syncTimer=setInterval(()=>{
       if(document.hidden||!store.session?.user)return
       const expired=attempts().some(a=>!a.score&&a.deadline&&a.deadline<=Date.now()&&!(view==='quiz'&&options.id===a.id))
+      if(!expired&&!store.session.local&&window.navigator?.onLine===false)return
       if(waiting()||expired||Date.now()-previous>30000){previous=Date.now();sync()}
     },3000)
   }catch(err){
@@ -396,6 +422,13 @@ async function main(){
     $('#root').innerHTML=`<div class="loading"><div class="panel stack"><h2>Couldn’t open the library</h2><p>${e(err.message)}</p><a href="./" class="btn primary">Try again</a></div></div>`
     console.error(err)
   }
+}
+// The GitHub Pages redirect and other applications on its origin stay out of scope.
+if(window.navigator?.serviceWorker && location.pathname==='/' && window.isSecureContext){
+  window.addEventListener('load',()=>{
+    window.navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+      .catch(()=>{ /* The study interface works without persistent browser storage. */ })
+  },{once:true})
 }
 main()
 

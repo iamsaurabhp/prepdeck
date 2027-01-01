@@ -174,7 +174,7 @@ export async function openAttempt(root,ui,opts) {
   // Match the breakpoint at which the desktop navigator would stack below the quiz.
   const compact=window.matchMedia?.('(max-width: 1020px)')
   let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
-  let submitting=false,focused=false
+  let submitting=false,focused=false,mapFilter='all'
   const isChecked=q=>readOnly||a.checked.includes(q.id)
   // Focus mode belongs to this view. It never changes a session or its deadline.
   function exitOnEscape(ev){
@@ -217,24 +217,44 @@ export async function openAttempt(root,ui,opts) {
     source=value('attempt',a.id)
   }
   function move(id){
-    if(id<0||id>=qs.length)return
+    if(!Number.isInteger(id)||id<0||id>=qs.length||id===i)return
+    // Missing means unseen. An empty selection records a visited blank in
+    // the same autosave as the move, including jumps in either direction.
+    if(!readOnly&&!Object.hasOwn(a.answers,qs[i].id))a.answers[qs[i].id]=[]
     i=id
     if(!readOnly){a.position=i;persist()}
     render();window.scrollTo(0,0)
     root.querySelector('.question-position')?.focus({preventScroll:true})
+  }
+  function questionGrid(){
+    const flags=new Set(a.flagged),checked=new Set(a.checked)
+    const counts={all:qs.length,skipped:0,flagged:0,unanswered:0}
+    const labels={all:'All',skipped:'Skipped',flagged:'Flagged'}
+    if(!readOnly)labels.unanswered='Unanswered'
+    const buttons=[]
+    for(const [k,q] of qs.entries()){
+      const picks=a.answers[q.id],flagged=flags.has(q.id)
+      const unanswered=!picks?.length,skipped=unanswered&&(readOnly||Object.hasOwn(a.answers,q.id))
+      if(flagged)counts.flagged++
+      if(skipped)counts.skipped++
+      if(unanswered)counts.unanswered++
+      if(mapFilter==='flagged'&&!flagged||mapFilter==='skipped'&&!skipped||mapFilter==='unanswered'&&!unanswered)continue
+      const state=readOnly||checked.has(q.id)?grade(q,picks):skipped?'skipped':unanswered?'unanswered':'answered'
+      buttons.push(`<button type="button" data-num="${k}" title="Question ${k+1}" aria-label="Question ${k+1}, ${state}${flagged?', flagged':''}" ${i===k?'aria-current="step"':''} class="${i===k?'here ':''}${state} ${flagged?'flagged':''}">${k+1}</button>`)
+    }
+    const filters=Object.entries(labels).map(([id,name])=>
+      `<button type="button" data-map-filter="${id}" aria-pressed="${id===mapFilter}">${name} <span>${counts[id]}</span></button>`).join('')
+    const empty=mapFilter==='unanswered'?'All questions answered.':mapFilter==='skipped'?'No skipped questions.':'No flagged questions.'
+    return `<div class="map-filters" role="group" aria-label="Filter questions">${filters}</div>
+      ${buttons.length?`<div class="qnums">${buttons.join('')}</div>`:`<p class="map-empty" role="status">${empty}</p>`}`
   }
   function navigation(inDialog,answered,progress){
     return `<div class="toolbar"><h3 id="question-map">Questions</h3><div class="actions">
         <small>${answered} / ${qs.length}${inDialog?' answered':''}</small>
         ${inDialog?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
        <div class="bar"><i style="width:${progress}%"></i></div>
-       <div class="qnums">${qs.map((o,k)=>{
-         const flagged=a.flagged.includes(o.id)
-         const state=isChecked(o)?grade(o,a.answers[o.id]):a.answers[o.id]?.length?'answered':'unanswered'
-         return `<button type="button" data-num="${k}" title="Question ${k+1}" aria-label="Question ${k+1}, ${state}${flagged?', flagged':''}" ${i===k?'aria-current="step"':''} class="${i===k?'here ':''}${state} ${flagged?'flagged':''}">${k+1}</button>`
-       }).join('')}</div>
-       <div class="toolbar"><small>${e(a.flagged.length)} flagged · ${qs.length-answered} unanswered</small>
-       ${inDialog&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${clock(a.deadline-Date.now())}</b></span>`:''}</div>`
+       <div data-map>${questionGrid()}</div>
+       ${inDialog&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${clock(a.deadline-Date.now())}</b></span>`:''}`
   }
   function render(){
     const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
@@ -302,10 +322,17 @@ export async function openAttempt(root,ui,opts) {
       const answered=countAnswered(a)
       map.innerHTML=`<div class="stack">${navigation(true,answered,pct(answered,qs.length))}</div>`
       map.showModal()
-      map.querySelector('[aria-current]').focus()
+      ;(map.querySelector('[aria-current]')||map.querySelector('[data-map-filter][aria-pressed="true"]')).focus()
       return
     }
     if(cmd==='close-map')return b.closest('dialog').close()
+    if(b?.dataset.mapFilter){
+      const map=b.closest('[data-map]')
+      mapFilter=b.dataset.mapFilter
+      map.innerHTML=questionGrid()
+      map.querySelector('[data-map-filter][aria-pressed="true"]')?.focus({preventScroll:true})
+      return
+    }
     if(b?.dataset.num!==undefined){
       b.closest('dialog')?.close()
       return move(Number(b.dataset.num))
