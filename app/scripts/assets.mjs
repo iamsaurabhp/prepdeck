@@ -6,9 +6,9 @@ export const web = join(app, 'web');
 export const pages = join(app, '.local', 'pages');
 // GitHub Pages is public. Never use a recursive directory copy for this target.
 export const publicAssets = Object.freeze([
-  'index.html', 'style.css', 'account.css', 'account.js', 'focus.css', 'students.js', 'students.css', 'manifest.webmanifest', 'dm-sans.woff2',
+  'index.html', 'style.css', 'account.css', 'account.js', 'focus.css', 'students.js', 'students.css', 'manifest.webmanifest', 'newsreader.woff2', 'dm-sans.woff2',
   'icon-192.png', 'icon-512.png', 'hero.svg', 'mark.svg',
-  'app.js', 'backup.js', 'bricolage-grotesque.woff2', 'data.js', 'engine.js', 'figtree.woff2', 'insights.css', 'insights.js', 'manage.js',
+  'app.js', 'backup.js', 'bricolage-grotesque.woff2', 'data.js', 'engine.js', 'figtree.woff2', 'geist.woff2', 'insights.css', 'insights.js', 'manage.js',
   'quiz.js', 'results.css', 'transport.js', 'ui.js', 'prepdeck.js', 'prepdeck_bg.wasm',
 ]);
 export function publicFile(name) {
