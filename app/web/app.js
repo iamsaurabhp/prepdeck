@@ -1,6 +1,6 @@
 import wasm, {mount_app,set_page,correct} from './prepdeck.js'
-import {prepare,signOut} from './transport.js'
-import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,flush} from './data.js'
+import {prepare,signOut,split} from './transport.js'
+import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,closeStudy} from './data.js'
 import {pct,installGrader} from './engine.js'
 import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView} from './ui.js'
 import {setup,openAttempt,summary,leaveQuiz,checkExpired} from './quiz.js'
@@ -12,8 +12,91 @@ const student=()=>store.session?.user?.role==='student'
 const canStudy=id=>!student() || store.catalog.courses.some(c=>c.id===id)
 const nav=new Set(['home','practice','mock','bookmark','history','chart','manage','students','settings'])
 let view='home',options={},token=0,previous=0,refreshing=false
+let locked=false,expiresAt=0,expiryTimer,syncTimer
+const logoutKey='prepdeck:pending-logout'
+// This marker contains only the expected account ID. A reload while offline
+// must not silently reopen the Worker session the user asked to end.
+function logoutMarker(action='read',id=''){
+  if(split())return ''
+  for(const name of ['localStorage','sessionStorage']){
+    try{
+      const disk=window[name]
+      if(action==='start'){disk.setItem(logoutKey,id);return id}
+      const current=disk.getItem(logoutKey)
+      if(action==='read'&&current)return current
+      if(action==='finish'&&current===id)disk.removeItem(logoutKey)
+    } catch { /* Storage can be unavailable in a restricted profile. */ }
+  }
+  return ''
+}
+function lockMessage(title,text,action=''){
+  const root=$('#root')
+  root.innerHTML=`<div class="loading"><section class="panel stack login" role="status">
+    <img src="./mark.svg" width="44" height="44" alt="">
+    <h1 tabindex="-1">${e(title)}</h1><p>${e(text)}</p>${action}</section></div>`
+  root.querySelector('h1')?.focus({preventScroll:true})
+}
+function lockScreen(){
+  locked=true
+  ++token
+  clearTimeout(expiryTimer)
+  clearInterval(syncTimer)
+  leaveQuiz()
+  options={}
+  view='locked'
+  document.title='Prepdeck · Locked'
+  document.body.classList.remove('open','in-quiz','quiz-focus')
+  const dialog=$('#modal')
+  dialog.returnValue=''
+  dialog.close()
+  for(const el of [dialog,$('#toast')]){
+    el.hidden=true
+    el.replaceChildren()
+  }
+  $('#root').replaceChildren()
+  window.dispatchEvent(new Event('prepdeck:locked'))
+}
+function expire(){
+  if(locked||!store.session?.user||store.session.local)return
+  lockScreen()
+  void closeStudy()
+  lockMessage('Sign in again','Your session ended or your access changed. Saved drafts will retry when you sign in to the same account.',
+    '<a class="btn primary" href="./">Continue to Prepdeck</a>')
+}
+function expired(){
+  if(expiresAt&&Date.now()>=expiresAt)expire()
+  return locked
+}
+async function endSession(id){
+  if(locked)return
+  lockScreen()
+  logoutMarker('start',id)
+  lockMessage('Signing out…','This screen is locked.')
+  await closeStudy(true)
+  async function revoke(){
+    try{
+      const complete=await signOut(id)
+      logoutMarker('finish',id)
+      if(!complete)lockMessage('Account changed','Another account is active in this browser. Its session was left alone.',
+        '<a class="btn primary" href="./">Continue to Prepdeck</a>')
+    }catch{
+      lockMessage('Screen locked','Sign-out could not be confirmed. Reconnect and retry before sharing this browser, or clear this site’s cookies.',
+        '<button type="button" class="btn primary" id="retry-logout">Retry sign-out</button>')
+      $('#retry-logout').onclick=()=>{
+        lockMessage('Signing out…','This screen is locked.')
+        void revoke()
+      }
+    }
+  }
+  await revoke()
+}
+window.addEventListener('prepdeck:expired',expire)
+window.addEventListener('storage',event=>{
+  if(event.key===logoutKey&&event.newValue===store.session?.user?.id&&!split())expire()
+})
 const ui={e,icon,modal,close,toast,confirm,go,rerender:()=>go(view,options,true)}
 const syncStatus=(err='')=>{
+  if(locked)return
   const el=$('#sync')
   if(el&&el.dataset.action!=='login'){
     el.innerHTML=`<i class="dot ${err?'bad':waiting()?'pending':''}"></i>${err?'Sync interrupted':waiting()?'Saving…':store.session?.local?'Saved on this PC':'Synced'}`
@@ -49,6 +132,7 @@ document.addEventListener('keydown',event=>{
   }
 })
 async function go(page,opts={},hold=false) {
+  if(expired())return
   if((student()&&['students','manage'].includes(page))||(store.session?.local&&page==='students'))return
   const current=++token
   leaveQuiz()
@@ -177,13 +261,15 @@ function settings(root,admin=false){
   }
 }
 async function sync(force=false) {
-  if(refreshing||!store.session?.user)return
+  if(expired()||refreshing||!store.session?.user)return
   refreshing=true
   try{
     const before=view==='quiz'?value('attempt',options.id):null
     const remote=await refresh()
-    const expired=await checkExpired(view==='quiz'?options.id:null)
-    const changed=remote||expired
+    if(expired())return
+    const graded=await checkExpired(view==='quiz'?options.id:null)
+    if(expired())return
+    const changed=remote||graded
     if(remote)applyTheme()
     syncStatus()
     if(view==='quiz'&&before&&remote&&before!==value('attempt',options.id)){
@@ -196,6 +282,7 @@ async function sync(force=false) {
   finally{refreshing=false}
 }
 document.addEventListener('click',async ev=>{
+  if(expired())return
   const b=ev.target.closest('[data-action]')
   if(!b||b.disabled||ev.defaultPrevented)return
   const {action:a,id}=b.dataset
@@ -225,27 +312,38 @@ document.addEventListener('click',async ev=>{
     if(a==='backup'){restore=busyButton(b,'Exporting…');await (await import('./backup.js')).exportData()}
     if(a==='restore')$('#fileRestore').click()
     if(a==='login')location.replace(new URL('.',location.href))
-    if(a==='logout'){restore=busyButton(b,'Signing out…');await flush();await signOut()}
+    if(a==='logout'&&store.session?.user&&!store.session.local)await endSession(store.session.user.id)
   } catch(err){toast(err.message)}finally{restore?.()}
 })
 async function main(){
   try{
+    const pendingLogout=logoutMarker()
+    if(pendingLogout){
+      history.replaceState(null,'',location.pathname)
+      return await endSession(pendingLogout)
+    }
     const status=$('#boot-status')
     const retry=$('.boot-help a')
     if(retry)retry.onclick=event=>{event.preventDefault();location.reload()}
     window.addEventListener('hashchange',()=>{
       const hash=location.hash.slice(1)
-      if(new URLSearchParams(hash).has('invite')||['student','admin','students'].includes(hash))location.reload()
+      if(new URLSearchParams(hash).has('invite')||['student','admin','students','owner'].includes(hash))location.reload()
     })
     if(await prepareInvite($('#root')))return
     let loginError=''
     if(status)status.textContent='Checking your session…'
     try{await prepare()}catch(err){loginError=err.message}
     // Only authenticated sessions need the Rust UI. Compile it while fetching study data.
-    await init(()=>{
+    await init(deadline=>{
+      if(!store.session.local&&deadline){
+        expiresAt=deadline
+        if(expired())return
+        expiryTimer=setTimeout(expire,expiresAt-Date.now())
+      }
       if(status)status.textContent='Preparing your workspace…'
       return wasm()
     })
+    if(expired())return
     if(!store.session.user){
       if(location.hash==='#students')sessionStorage.setItem('prepdeck:students','open')
       const error=loginError||(location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'')
@@ -254,7 +352,7 @@ async function main(){
     const roster=!student()&&!store.session.local&&(location.hash==='#students'||sessionStorage.getItem('prepdeck:students')==='open')
     if(!store.session.local){
       sessionStorage.removeItem('prepdeck:students')
-      if(location.hash==='#students')history.replaceState(null,'',location.pathname)
+      if(['#students','#owner'].includes(location.hash))history.replaceState(null,'',location.pathname)
     }
     const account=!store.session.local&&openAccount()&&!student()
     applyTheme()
@@ -266,20 +364,11 @@ async function main(){
         close();go('history')
       }
     })
-    window.addEventListener('prepdeck:expired',()=>{
-      if(!store.session.user)return
-      if(student()){
-        leaveQuiz()
-        close()
-        $('#root').innerHTML=`<div class="loading"><div class="panel stack login"><h1>Sign in again</h1><p>Your session ended or your course access changed. Sign in to refresh your library.</p><a href="./" class="btn primary">Student sign-in</a></div></div>`
-        store.session.user=null
-        return
+    window.addEventListener('pageshow',event=>{
+      if(event.persisted&&!store.session?.local&&!locked){
+        expire()
+        location.reload()
       }
-      const el=$('#sync')
-      el.dataset.action='login'
-      el.textContent='Sign in again'
-      el.title='Sign in to keep syncing this tab'
-      toast('Your session expired. Sign in again to sync saved drafts.')
     })
     if(roster)await go('students')
     else if(account)await go('settings',{admin:true})
@@ -288,12 +377,14 @@ async function main(){
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})
     window.addEventListener('online',()=>sync())
     window.addEventListener('offline',()=>syncStatus('Offline. Changes will retry when connected.'))
-    setInterval(()=>{
+    if(locked)return
+    syncTimer=setInterval(()=>{
       if(document.hidden||!store.session?.user)return
       const expired=attempts().some(a=>!a.score&&a.deadline&&a.deadline<=Date.now()&&!(view==='quiz'&&options.id===a.id))
       if(waiting()||expired||Date.now()-previous>30000){previous=Date.now();sync()}
     },3000)
   }catch(err){
+    if(locked)return
     $('#root').innerHTML=`<div class="loading"><div class="panel stack"><h2>Couldn’t open the library</h2><p>${e(err.message)}</p><a href="./" class="btn primary">Try again</a></div></div>`
     console.error(err)
   }

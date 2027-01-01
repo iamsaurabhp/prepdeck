@@ -13,6 +13,8 @@ export const attempts=()=>all('attempt').map(r=>r.value).sort((a,b)=>b.updatedAt
 export const waiting=()=>pending.size>0
 let stateTag='',conflictPrefix=''
 const conflicts=new Map()
+let closing=false, closed=false
+const ended=()=>new Error('Your session has ended. Sign in again to continue.')
 async function readState(conditional=false) {
   const headers=conditional&&stateTag?{'If-None-Match':stateTag}:{}
   const res=await request('/api/state',{cache:'no-store',headers,signal:AbortSignal.timeout(18000)})
@@ -22,7 +24,9 @@ async function readState(conditional=false) {
   return {records:body.records,tag:res.headers.get('ETag')||''}
 }
 export async function json(path, init={}) {
+  if(closed)throw ended()
   const res=await request(path,{cache:'no-store',signal:AbortSignal.timeout(18000),...init})
+  if(closed)throw ended()
   return decode(res,path)
 }
 async function decode(res,path) {
@@ -59,14 +63,20 @@ function restorePending() {
   }
 }
 export async function init(onAuthenticated) {
-  store.session=await json('/api/session')
+  const response=await request('/api/session',{cache:'no-store',signal:AbortSignal.timeout(18000)})
+  const session=await decode(response,'/api/session')
+  if(closing)return
+  store.session=session
   if (!store.session.user) return
   const scope=storageScope()+store.session.user.id+':'
   prefix='prepdeck:pending:'+scope
   conflictPrefix='prepdeck:conflicts:'+scope
   // Start the signed-in UI alongside the two independent data requests.
-  const ready=onAuthenticated?.()
+  const deadline=Number(response.headers.get('X-Prepdeck-Session-Expires'))
+  const ready=onAuthenticated?.(Number.isSafeInteger(deadline)&&deadline>0 ? deadline : 0)
+  if(closing)return
   const [cat,state]=await Promise.all([json('/bank/catalog.json'),readState(),ready])
+  if(closing)return
   store.catalog=cat
   if(store.session.user.role==='student'){
     for(const r of cat.sharedRecords||[])if(r.kind==='question')store.rows.set('question/'+r.id,r)
@@ -77,8 +87,9 @@ export async function init(onAuthenticated) {
 }
 export async function refresh() {
   await flush()
+  if(closing)return false
   const data=await readState(true)
-  if(!data)return false
+  if(closing||!data)return false
   let changed=false
   for(const r of data.records) {
     const k=r.kind+'/'+r.id
@@ -95,7 +106,8 @@ function stage(r) {
   const key=r.kind+'/'+r.id
   try{localStorage.setItem(prefix+key,JSON.stringify(r))}
   catch {change('Browser storage is full. Keep this page open until synced.')}
-  pending.set(key,r);store.rows.set(key,r)
+  pending.set(key,r)
+  if(!closing)store.rows.set(key,r)
 }
 // Keep rejected edits separate. They must never be replayed against a newer version.
 function keepConflict(r) {
@@ -121,7 +133,7 @@ function clearDraft(key,r) {
   }catch{ /* A successful server commit is authoritative. */ }
 }
 async function drain() {
-  if(!pending.size)return
+  if(closed||!pending.size)return
   change()
   for(const [key,r] of [...pending]) {
     if(pending.get(key)!==r)continue
@@ -129,6 +141,7 @@ async function drain() {
     try {
       result=await json('/api/state/'+key,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:r.value,version:r.version})})
     } catch(err) {
+      if(closing)throw err
       if(err.status!==409||!err.record) {change(err.message);throw err}
       if(JSON.stringify(err.record.value)===JSON.stringify(r.value)) result={record:err.record}
       else {
@@ -154,8 +167,10 @@ async function drain() {
         throw new Error(message)
       }
     }
+    if(closed)return
     if(pending.get(key)===r) {
-      pending.delete(key);store.rows.set(key,result.record)
+      pending.delete(key)
+      if(!closing)store.rows.set(key,result.record)
       clearDraft(key,r)
     } else if(pending.has(key)) {
       stage({...pending.get(key),version:result.record.version})
@@ -167,7 +182,31 @@ export function flush() {
   chain=chain.catch(()=>{}).then(drain)
   return chain
 }
+// Each write already has an account-scoped browser draft. Allow the current
+// account one bounded final save, without letting a failed sync block logout.
+export async function closeStudy(save=false) {
+  if(closing)return
+  closing=true
+  change=()=>{}
+  store.session=null
+  store.catalog=null
+  for(const map of [store.rows,store.loading,store.tests,conflicts])map.clear()
+  let timer
+  try {
+    if(save&&pending.size)await Promise.race([
+      flush(),
+      new Promise(resolve=>{timer=setTimeout(resolve,1500)})
+    ])
+  } catch { /* Unacknowledged drafts are retained for the same account. */ }
+  finally {
+    clearTimeout(timer)
+    closed=true
+    pending.clear()
+    prefix=conflictPrefix=stateTag=''
+  }
+}
 export function put(kind,id,data) {
+  if(closing)return Promise.reject(ended())
   if(!/^[a-zA-Z0-9._:-]{1,200}$/.test(id))throw new Error('Invalid record ID')
   stage({kind,id,value:structuredClone(data),version:row(kind,id)?.version||0,
     updatedAt:Date.now(),operation:crypto.randomUUID()})
@@ -204,6 +243,7 @@ export function courses(includeArchived=false) {
 }
 // Share in-flight downloads across views. A failed request must be retryable.
 function loadOnce(cache,key,load) {
+  if(closing)return Promise.reject(ended())
   if(!cache.has(key)){
     const task=load().catch(err=>{
       if(cache.get(key)===task)cache.delete(key)
@@ -396,6 +436,7 @@ export function startImages() {
     }
   }).observe(document.body,{subtree:true,childList:true})
   window.addEventListener('prepdeck:expired',expire)
+  window.addEventListener('prepdeck:locked',expire)
   window.addEventListener('pagehide',event=>{if(!event.persisted)expire()})
   visit(document.body,watch)
 }

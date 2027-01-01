@@ -25,6 +25,9 @@ const validToken = value => typeof value === 'string' && value.length <= 8192 &&
 const loginError = () => new Error('Sign-in could not be completed. Please start again in this tab.')
 let flow = 0
 let directUser = ''
+// An interrupted revocation can only be retried on its original origin from
+// this locked document. Never write this credential back to browser storage.
+let revoking
 
 function tab(origin) {
   const prefix = 'prepdeck:auth:' + origin + ':' + directory() + ':'
@@ -270,16 +273,28 @@ export async function prepare() {
   if (current === flow) session.put('token', result.token)
 }
 
-export async function signOut() {
+export async function signOut(expectedUser = directUser) {
   const origin = backend()
   ++flow
+  const init = {method:'POST', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(10000)}
+  let response
   if (origin) {
     const session = tab(origin)
+    const token = session.get('token')
     session.forget('verifier')
     session.forget('token')
+    if (validToken(token)) revoking = { origin, token }
+    if (revoking?.origin === origin) {
+      response = await remote(origin, '/auth/logout', init, revoking.token)
+      if (response.ok) revoking = null
+    }
   } else {
-    const response = await request('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(18000) })
-    if (!response.ok) throw new Error('Sign-out failed. Please retry.')
+    const headers = expectedUser ? { 'X-Prepdeck-User':expectedUser } : {}
+    response = await fetch('/auth/logout', { ...init, headers, mode:'same-origin', credentials:'same-origin' })
+    // The cookie now belongs to a different account. Never sign that user out.
+    if (response.status === 409) return false
   }
+  if (response && !response.ok) throw new Error('Sign-out failed. Please retry.')
   window.location.replace(directory())
+  return true
 }
