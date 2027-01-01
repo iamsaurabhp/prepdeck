@@ -4,6 +4,9 @@
   "main": "./src/worker.js",
   "compatibility_date": "2025-10-01",
   "preview_urls": false,
+  "vars": {
+    "PREPDECK_DIRECT_ONLY": "true"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

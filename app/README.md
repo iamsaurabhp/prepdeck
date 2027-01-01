@@ -10,13 +10,13 @@ The installed copy uses the folder recorded in `.local/bank-path.txt`. Keep the 
 
 ## Online sign-in
 
-Sign in with the configured GitHub account. In **Settings → Admin sign-in**, choose **Set up password**. Verify with GitHub first if prompted. Pick a username and a unique password of at least 15 characters. Use **Change password** to reset it or **Disable password** to return to GitHub only. Either action ends existing password sessions. Both sign-in methods use the same study history. The local Windows copy remains offline and opens without a login.
+Use the Pages link or append `#owner` to the Worker address and sign in with the configured GitHub account. Sessions last up to four hours. Sign out before leaving the computer and retry if the screen reports that sign-out was interrupted. In **Settings → Admin sign-in**, choose **Set up password**. Verify with GitHub first if prompted. Pick a username and a unique password of at least 15 characters. Use **Change password** to reset it or **Disable password** to return to GitHub only. Either action ends existing password sessions. Both sign-in methods use the same study history. The local Windows copy remains offline and opens without a login.
 
 ## Invite students
 
-1. Sign in as the administrator and select **Students → Invite student**. Choose a unique username and select only courses you have permission to share. New accounts start without course access.
+1. Sign in as the administrator and select **Students → Invite student**. Choose a unique username and select only courses you have permission to share. New accounts start without course access. **Select all** grants all listed courses when you submit. With a search active, **Select matches** and **Clear matches** affect only the visible courses.
 2. Copy the private link and send it individually. Each one-time invitation expires after 48 hours. The student opens it on the private Worker and chooses a password of at least 15 characters. If another account is signed in on the Worker, sign out there first.
-3. The student can return via **Student** on the login page. Each profile has its own practice history, bookmarks, settings and analytics. The administrator can see aggregate scores and the ten most recent results under **Students → Results**. Scores are for self-study and are calculated in the browser.
+3. The student can return via **Student** on the login page. Each profile has its own practice history, bookmarks, settings and analytics. The administrator can see aggregate scores and the ten most recent results under **Students → Results**. The server verifies new student scores against the assigned questions and their answer keys. Students receive study material with solutions, so these results are for self-study.
 4. **Courses** changes access and ends the previous session. **Suspend** blocks the account and cancels an outstanding invitation. **Restore** re-enables an enrolled account. **Reset password** replaces the previous login with a new one-time link and preserves history. Nobody can recover a password from the admin screen.
 
 Course edits appear on the student’s next page load. A student can only review questions while the associated course is available. Sharing grants access to that course’s questions and solutions. A student can save content they have already seen. Export progress and the offline database refer to the owner's own profile, separate from student accounts.
@@ -46,7 +46,7 @@ To include earlier reviews, select **Settings → Restore progress** and choose 
 
 ## Hosting
 
-The local version does not publish data. For cross-device access, follow [DEPLOY.md](DEPLOY.md). A single Cloudflare Worker serves the private bank, web interface and API together. GitHub is used for owner identification. Alternatively, you can serve the interface from GitHub Pages and use the Worker for GitHub authentication, private files and data. Generate the public folder separately. Use only an origin where you trust every application and contributor. Keep the private bank, builds, secrets and backups out of public repositories and public Pages deployments.
+The local version does not publish data. For cross-device access, follow [DEPLOY.md](DEPLOY.md). A single Cloudflare Worker serves the private bank, web interface and API together. GitHub is used for owner identification. GitHub Pages can host a public launcher that opens the private Worker. Sign-in and course data stay on the Worker address. Keep the private bank, builds, secrets and backups out of public repositories and public Pages deployments.
 
 After setting up the cloud app, transfer any local history once with **Export progress** and **Restore progress**. From then on, use the same hosted address on each device. The local installation remains a separate profile.
 

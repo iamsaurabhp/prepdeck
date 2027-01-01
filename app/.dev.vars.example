@@ -9,6 +9,5 @@ GITHUB_OWNER_ID=""
 SESSION_SECRET=""
 # Optional. Set to the one HTTPS origin allowed to serve the app, without a path.
 APP_ORIGIN=""
-# Optional GitHub Pages frontend URL including the repository name and a trailing slash.
-# Every site on that origin must be trusted. Leave blank for Worker-only deployment.
-PAGES_URL=""
+# Keep all sign-ins on the dedicated Worker origin.
+PREPDECK_DIRECT_ONLY="true"

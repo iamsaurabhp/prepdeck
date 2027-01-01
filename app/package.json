@@ -15,6 +15,9 @@
     "test": "node --test test/*.test.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
+  "overrides": {
+    "miniflare": { "ws": "8.23.4" }
+  },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "6.0.3",
     "@fontsource-variable/dm-sans": "6.0.2",
