@@ -18,7 +18,7 @@ function problem(status, message) {
   return Response.json({ error: message }, { status })
 }
 
-function secure(response, client) {
+function secure(response, client, path = '') {
   const result = new Response(response.body, response)
   const h = result.headers
   // The asset binding may have supplied more permissive defaults.
@@ -29,7 +29,12 @@ function secure(response, client) {
     h.delete('Set-Cookie')
     allowPages(h, client)
   }
-  h.set('Cache-Control', 'private, no-store')
+  // Only fixed public interface files can be reused by the PWA. The entry
+  // page, service worker, configuration and every protected route stay fresh.
+  const reusable = !client && response.status === 200 && PUBLIC.test(path) &&
+    !['/', '/index.html', '/sw.js', '/client-config.js'].includes(path)
+  h.set('Cache-Control', reusable ? 'private, no-cache' : 'private, no-store')
+  if (reusable) h.set('X-Prepdeck-Asset', 'public')
   h.set('CDN-Cache-Control', 'no-store')
   // Preserve the stricter sandbox attached to individually uploaded study images.
   if (!h.has('Content-Security-Policy')) h.set('Content-Security-Policy', CSP)
@@ -38,6 +43,7 @@ function secure(response, client) {
   h.set('Cross-Origin-Resource-Policy', 'same-origin')
   h.set('X-Frame-Options', 'DENY')
   h.set('X-Content-Type-Options', 'nosniff')
+  h.set('X-Robots-Tag', 'noindex, nofollow')
   h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
   return result
 }
@@ -153,7 +159,7 @@ export default {
     const target = pagesTarget(env, url.origin)
     const client = pagesClient(request, url, target)
     try {
-      return secure(await route(request, env, url, target, client), client)
+      return secure(await route(request, env, url, target, client), client, url.pathname)
     } catch {
       return secure(problem(500, 'The request could not be completed. Please try again.'), client)
     }
