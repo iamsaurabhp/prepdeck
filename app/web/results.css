@@ -86,3 +86,25 @@
   .result-head .score-ring b{width:56px;height:56px;font-size:16px}
   .result-metric{flex-direction:column;align-items:flex-start}
 }
+.review-pager{align-self:center;gap:10px}
+.review-list .result-answer{scroll-margin-top:10px}
+@media(max-width:660px){
+  .result-overview,.result-review,.result-topics{padding:14px;gap:12px}
+  .result-overview .result-head{gap:10px}
+  .result-copy h2{font-size:17px;margin:3px 0 8px}
+  .result-overview .result-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+  .result-overview .result-metric{flex-direction:column;align-items:center;padding:7px 1px;gap:1px}
+  .result-metric>span:first-child{font-size:12px;overflow-wrap:anywhere;max-width:100%}
+  .result-metric .icon{display:none}
+  .result-overview .result-next{gap:10px}
+  .result-overview .result-next .actions{gap:6px;flex-wrap:nowrap}
+  .result-overview .result-next .btn{padding:8px 5px;width:auto;min-height:44px}
+  .result-overview .result-next .icon{display:none}
+  .result-review .result-tools{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .result-review .result-tools label{grid-column:1/-1}
+  .result-review .result-tools select{grid-column:auto;padding:7px}
+  .result-review .result-tools [data-reset-review]{grid-row:1;grid-column:2;justify-self:end;z-index:1}
+  .result-review .result-tools label{grid-row:1;padding-right:68px}
+  .result-answer{gap:6px;padding:11px 0}
+  .result-answer .grow>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+}

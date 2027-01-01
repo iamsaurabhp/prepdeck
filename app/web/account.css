@@ -1,49 +1,126 @@
-.welcome{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:32px 22px;background:radial-gradient(ellipse at top left,#ebeaff,transparent 62%),var(--bg)}
-.entry{width:min(940px,100%);display:grid;grid-template-columns:1fr 1fr;min-height:510px;background:var(--panel);box-shadow:0 20px 70px #30288e15;border-radius:26px;overflow:hidden;border:1px solid #32277810}
-.entry-art{background:linear-gradient(145deg,#3e32be 1%,#594ddc 53%,#7064e8);color:white;display:flex;flex-direction:column;justify-content:space-between;padding:40px 44px 46px;gap:20px;min-width:0}
-.entry-logo{display:flex;align-items:center;gap:12px;font-size:26px;letter-spacing:-1px;font-weight:790}
-.entry-logo img{border-radius:11px;box-shadow:0 0 0 1px #ffffff4a}
-.deck-art{display:block;width:115%;margin:0 -7.5%;align-self:center}
-.entry-note h2{font-size:clamp(28px,3.2vw,38px);line-height:1.12;letter-spacing:-.045em;max-width:16ch;text-wrap:balance}
-.entry-note p{margin-top:14px;color:#f1f0ff;max-width:40ch;line-height:1.55}
-.entry-body{display:flex;flex-direction:column;justify-content:center;gap:22px;padding:clamp(28px,5vw,62px);min-width:0}
-.entry-body h1{font-size:30px;letter-spacing:-.04em}
-.entry-body h1+p{font-size:15px;margin-top:8px}
-.entry-body .btn{min-height:47px;font-size:15px}
-.entry-body form{gap:16px}
-.entry-body .btn[type=submit]{margin-top:4px}
+/* One entry surface for sign-in, invitations and owner verification.
+   Keep the account switch in place as the sign-in options change. */
+.welcome{
+  min-height:100vh;
+  min-height:calc(100svh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  place-items:start center;
+  padding:clamp(24px,40svh - 248px,144px) 24px 32px;
+}
+.entry{
+  width:min(100%,432px);
+  min-width:0;
+  background:var(--panel);
+  padding:32px 36px 30px;
+  border-radius:12px;
+  box-shadow:0 0 0 1px var(--line),0 4px 14px rgb(20 25 50 / 4%);
+}
+.entry-logo{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  margin-bottom:24px;
+  color:var(--ink);
+  font:650 21px/1.2 var(--display);
+  letter-spacing:-.035em;
+}
+.entry-body{--entry-gap:18px;display:flex;flex-direction:column;gap:var(--entry-gap)}
+.entry-body h1{font:610 27px/1.22 var(--display);letter-spacing:-.035em}
+.entry-body h1+p{font-size:15px;line-height:1.45;margin-top:7px}
+.entry-body :is(.btn,.entry-cancel){
+  min-height:44px;
+  font-size:15px;
+  font-weight:570;
+  border-radius:8px;
+  padding:9px 12px;
+}
+.entry-body .entry-cancel{display:grid;place-items:center;font-size:14px}
 .entry-body .password-entry>.btn{width:100%}
-.entry-body .account-mode{gap:4px}
-.entry-body .account-mode button{min-height:40px}
-.entry-body .account-mode button:hover:not(:disabled){color:var(--accent)}
-.entry-body .entry-cancel{text-align:center;font-size:14px;font-weight:650}
+.entry-body form{gap:16px}
+.entry-body .field{font-size:14px;font-weight:550;gap:6px;line-height:1.4}
+.entry-body .field input[name],#admin-panel input[name]{
+  font-size:16px;
+  font-weight:430;
+  border-radius:8px;
+  min-height:44px;
+  padding-block:8px;
+  scroll-margin-block:20px;
+}
 .entry-body input[readonly]{background:var(--bg);color:var(--ink)}
-.entry-body:has(.account-mode){padding-block:clamp(24px,4vw,44px);gap:18px}
-.entry-help{color:var(--muted);line-height:1.65}
-.entry-help:empty,.account-status:empty{display:none}
-.entry-body .divider{display:flex;align-items:center;gap:14px;line-height:1;margin-top:22px;color:var(--muted);font-size:13px}
+.entry-body input:focus-visible{outline:3px solid var(--soft);border-color:var(--accent)}
+.entry-body .btn[type=submit]{margin-top:2px}
+.account-mode{display:flex;border-bottom:1px solid var(--line)}
+.account-mode button{
+  flex:1;
+  margin:0 0 -1px;
+  min-height:44px;
+  color:var(--muted);
+  border-bottom:2px solid transparent;
+  font-size:15px;
+  font-weight:540;
+}
+.account-mode button[aria-pressed=true]{color:var(--accent);border-bottom-color:currentColor;font-weight:610}
+.account-mode button:hover:not(:disabled){color:var(--accent)}
+.entry-body .divider{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  line-height:1;
+  margin-top:var(--entry-gap);
+  color:var(--muted);
+  font-size:13px;
+}
 .entry-body .divider:before,.entry-body .divider:after{content:"";background:var(--line);height:1px;flex:1}
-.account-heading{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.account-heading span{border-radius:20px;background:var(--soft);font-size:12px;font-weight:670;color:var(--accent);padding:5px 10px}
-.account-heading+p{margin-top:-8px}
-.account-status{color:var(--red);font-size:14px;line-height:1.5}
+.entry-body .entry-help,.entry-body small{font-size:14px;line-height:1.5;color:var(--muted)}
+.entry-help:empty,.account-status:empty{display:none}
+.account-status{color:var(--red);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
 .account-status.account-ok{color:var(--green)}
-.pass-wrap{display:flex;position:relative}
+.pass-wrap{display:flex;position:relative;min-width:0}
 .pass-wrap input[name]{width:100%;padding-inline-end:72px}
-.pass-toggle{position:absolute;inset:4px 4px 4px auto;min-width:58px;color:var(--accent);font-size:13px;font-weight:660;border-radius:7px}
+.pass-toggle{
+  position:absolute;
+  inset:1px 1px 1px auto;
+  min-width:60px;
+  padding-inline:8px;
+  color:var(--accent);
+  font-size:14px;
+  font-weight:560;
+  border-radius:7px;
+}
 .pass-toggle:hover{background:var(--soft)}
+.account-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.account-heading span{font-size:13px;font-weight:560;color:var(--muted)}
 #admin-panel{scroll-margin-top:88px}
 #admin-panel p{overflow-wrap:anywhere}
-@media(max-width:760px){
-  .welcome{padding:22px 15px}
-  .entry{grid-template-columns:1fr;max-width:470px;min-height:auto;border-radius:20px}
-  .entry-art{padding:24px;flex-direction:row;align-items:center;position:relative;overflow:hidden;min-height:104px}
-  .entry-logo{font-size:23px;gap:9px}
-  .entry-logo img{width:32px;height:32px}
-  .entry-note{display:none}
-  .deck-art{width:46%;position:absolute;right:0;margin:0;max-height:100%}
-  .entry-body{padding:28px 24px;gap:19px}
-  .entry-body h1{font-size:26px}
-  .entry-body input[name],#admin-panel input[name]{font-size:16px}
+#admin-panel .account-heading+p{margin-top:-4px}
+
+@media(max-width:540px){
+  .welcome{background:var(--panel);padding:clamp(22px,40svh - 220px,108px) clamp(18px,6vw,30px) 24px}
+  .entry{padding:0;border-radius:0;box-shadow:none;width:min(100%,380px)}
+  .entry-logo{margin-bottom:22px}
+  .entry-body{--entry-gap:16px}
+  .entry-body h1{font-size:25px}
+  .entry-body form{gap:13px}
+  .entry-body .field{gap:4px}
 }
-@media(max-width:355px){.deck-art{width:35%}.entry-art,.entry-body{padding:20px}}
+@media(max-height:700px){
+  .welcome{padding-block:14px}
+  .entry{padding-block:16px}
+  .entry-logo{margin-bottom:14px;font-size:19px}
+  .entry-logo img{width:28px;height:28px}
+  .entry-body{--entry-gap:12px}
+  .entry-body h1{font-size:23px}
+  .entry-body form{gap:10px}
+  .entry-body .field{gap:4px}
+  .entry-body .entry-help,.entry-body small{font-size:13px;line-height:1.42}
+}
+@media(max-width:540px) and (max-height:700px){
+  .entry{padding:0}
+}
+@media(max-height:500px){
+  .welcome{padding-block:8px}
+  .entry{box-shadow:none}
+  .entry-logo{margin-bottom:8px}
+  .entry-body{--entry-gap:9px}
+}

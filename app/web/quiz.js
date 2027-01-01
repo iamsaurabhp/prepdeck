@@ -2,8 +2,14 @@ import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date,
 import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
 import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
 
-let ticker, generation=0, clearFocus
-export function leaveQuiz(){clearFocus?.();clearInterval(ticker);generation++}
+let ticker, generation=0, clearFocus, clearLayout
+export function leaveQuiz(){
+  clearFocus?.()
+  clearLayout?.()
+  clearLayout=undefined
+  clearInterval(ticker)
+  generation++
+}
 const primary='primary', label=(id,t)=>`<span class="pill ${e(id)}">${e(t)}</span>`
 const countAnswered=a=>Object.values(a.answers).filter(x=>x.length).length
 function save(a) {
@@ -87,19 +93,19 @@ export async function setup(root,ui,mode,opts) {
   const domains=[...new Set(pool.map(q=>q.domain))].sort()
   const chosen=opts.filter||'all'
   const emptyCourse=learner?'This course has no questions yet. Choose another course or ask your administrator.':'No questions available. Create questions in Course manager.'
+  const poolFields=standard?'':`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label>
+    <div class="grid2 pool-fields"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title} (${pool.filter(filter).length})</option>`).join('')}</select></label>
+    <label class="field">Questions<input name="size" type="number" inputmode="numeric" required min="1" value="${e(pref.size||10)}"></label></div>`
   root.innerHTML=`<div class="builder"><form class="panel stack">
-    <div class="segmented"><button type="button" class="${!mock?'active':''}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" data-mode="mock">${icon('mock')} Mock exam</button></div>
+    <div class="segmented"><button type="button" class="${!mock?'active':''}" aria-pressed="${!mock}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" aria-pressed="${mock}" data-mode="mock">${icon('mock')} Mock exam</button></div>
     <label class="field">Course<select name="course">${courseOptions(cs,course.id)}</select></label>
     ${!pool.length?`<p>${emptyCourse}</p>`:mock?`
     <label class="field">Test<select name="test">${tests.map(t=>`<option value="${e(t.id)}" ${!custom&&t.id===active.id?'selected':''}>${e(t.title)} · ${e(t.questionCount)} questions</option>`).join('')}<option value="mix" ${custom?'selected':''}>Custom mock · mix questions across tests</option></select></label>
-    ${custom?`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label><div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}">${title} (${pool.filter(filter).length})</option>`).join('')}</select></label><label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`:''}
-    <div class="grid2"><label class="field">Time limit in minutes<input name="minutes" type="number" required min="0" max="1440" value="${e(course.minutes??90)}"><small>Use 0 for an untimed exam.</small></label>
-    <label class="field">Target score (%)<input name="pass" type="number" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal study target</small></label></div>`:`
-    <label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label>
-    <div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}" ${chosen===id?'selected':''}>${title} (${pool.filter(filter).length})</option>`).join('')}</select></label>
-    <label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`}
+    ${custom?poolFields:''}
+    <div class="grid2"><label class="field">Time limit (min)<input name="minutes" type="number" inputmode="numeric" required min="0" max="1440" value="${e(course.minutes??90)}"><small>0 for untimed</small></label>
+    <label class="field">Target score (%)<input name="pass" type="number" inputmode="numeric" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal goal</small></label></div>`:poolFields}
     ${pool.length?`<label class="checkbox"><input type="checkbox" name="randomize" ${standard?'':'checked'}> Shuffle questions</label>
-    <div class="toolbar"><small id="available"></small><button type="submit" class="btn primary">${mock?'Start mock exam':'Start practice'} ${icon('arrow')}</button></div>`:''}
+    <div class="toolbar setup-launch"><small id="available" role="status"></small><button type="submit" class="btn primary">${mock?'Start mock exam':'Start practice'} ${icon('arrow')}</button></div>`:''}
   </form>
   <aside class="panel guide stack"><span class="stat-icon">${icon(mock?'clock':'spark')}</span><h2>${mock?'Exam mode':'Practice at your pace'}</h2>
   ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>A timed exam keeps counting down when you leave. At expiry, your saved selections are graded.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
@@ -144,6 +150,13 @@ function blocks(list=[]) {
   }).join('')
 }
 const shortPrompt=q=>q.prompt.map(b=>b.text).join(' ').slice(0,128)||'Diagram question'
+function explanation(q,compact) {
+  const main=blocks(q.explanation)
+  const notes=Object.entries(q.feedback||{}).filter(([,body])=>body?.length)
+    .map(([key,body])=>`<div class="option-notes"><b>Option ${e(key)}</b>${blocks(body)}</div>`).join('')
+  if(!compact||!main||!notes)return main+notes
+  return main+`<details class="answer-detail"><summary>Why each option is right or wrong</summary>${notes}</details>`
+}
 export async function openAttempt(root,ui,opts) {
   const gen=generation
   let source=value('attempt',opts.id)
@@ -158,6 +171,8 @@ export async function openAttempt(root,ui,opts) {
     return
   }
   const readOnly=!!a.score
+  // Match the breakpoint at which the desktop navigator would stack below the quiz.
+  const compact=window.matchMedia?.('(max-width: 1020px)')
   let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
   let submitting=false,focused=false
   const isChecked=q=>readOnly||a.checked.includes(q.id)
@@ -208,16 +223,10 @@ export async function openAttempt(root,ui,opts) {
     render();window.scrollTo(0,0)
     root.querySelector('.question-position')?.focus({preventScroll:true})
   }
-  function render(){
-    const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
-    const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
-    const last=i===qs.length-1
-    const picked=k=>selected.includes(k)
-    const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
-    const answered=countAnswered(a),progress=pct(answered,qs.length)
-    const navigation=`<div class="toolbar"><h3 id="question-map">Questions</h3><div class="actions">
-        <small>${answered} / ${qs.length}${focused?' answered':''}</small>
-        ${focused?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
+  function navigation(inDialog,answered,progress){
+    return `<div class="toolbar"><h3 id="question-map">Questions</h3><div class="actions">
+        <small>${answered} / ${qs.length}${inDialog?' answered':''}</small>
+        ${inDialog?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
        <div class="bar"><i style="width:${progress}%"></i></div>
        <div class="qnums">${qs.map((o,k)=>{
          const flagged=a.flagged.includes(o.id)
@@ -225,16 +234,28 @@ export async function openAttempt(root,ui,opts) {
          return `<button type="button" data-num="${k}" title="Question ${k+1}" aria-label="Question ${k+1}, ${state}${flagged?', flagged':''}" ${i===k?'aria-current="step"':''} class="${i===k?'here ':''}${state} ${flagged?'flagged':''}">${k+1}</button>`
        }).join('')}</div>
        <div class="toolbar"><small>${e(a.flagged.length)} flagged · ${qs.length-answered} unanswered</small>
-       ${focused&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${left}</b></span>`:''}</div>`
+       ${inDialog&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${clock(a.deadline-Date.now())}</b></span>`:''}</div>`
+  }
+  function render(){
+    const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
+    const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
+    const last=i===qs.length-1
+    const picked=k=>selected.includes(k)
+    const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
+    const answered=countAnswered(a),progress=pct(answered,qs.length)
+    const useMap=focused||compact?.matches
     const position=`Question ${e(i+1)} / ${qs.length}`
     const back=readOnly?'Results':'Save & exit'
+    const actions=`<div class="toolbar quiz-actions"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
+       ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
+       <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>`
     root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+'<span>'+back+'</span>','ghost small',a.id,`title="${back}"`)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
       <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer" role="timer">${left}</b></span>`:''}
       <button type="button" class="btn small" data-q="focus" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
       ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
-      ${focused?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
+      ${useMap?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
       <div class="quiz-grid"><div class="panel stack quiz-main">
-       <div class="toolbar"><div class="row">${focused?
+       <div class="toolbar"><div class="row">${useMap?
          `<button type="button" class="pill question-position" data-q="jump" aria-haspopup="dialog" title="Jump to a question">${position}<span class="sr-only">, jump to a question</span>${icon('chevron')}</button>`:
          `<span tabindex="-1" class="pill question-position">${position}</span>`}</div>
        <div class="actions">${readOnly?'':`<button type="button" class="iconBtn ${marked?'selected':''}" data-q="flag" aria-label="Flag for review" title="Flag for this session" aria-pressed="${marked}">${icon('flag')}</button>`}
@@ -245,13 +266,12 @@ export async function openAttempt(root,ui,opts) {
         const k=o.id,good=checked&&q.key.includes(k),bad=checked&&picked(k)&&!good
         return `<div class="choice ${good?'right':bad?'wrong':picked(k)?'picked':''}"><button type="button" class="pick" data-pick="${e(k)}" aria-pressed="${picked(k)}" ${checked?'disabled':''}><span>${e(k)}</span><span class="sr-only">Option ${e(k)}: ${e(o.body.map(b=>b.text).join(' ').slice(0,70))}</span></button><div class="choice-body">${blocks(o.body)}</div><div class="mark">${good?icon('check'):bad?icon('close'):picked(k)?icon('check'):''}</div></div>`
        }).join('')}</div>
-       <div class="toolbar"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
-       ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
-       <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>
+       ${compact?.matches?'':actions}
        ${checked?`<article class="feedback stack" tabindex="-1"><div class="row">${label(status,status==='correct'?'Correct':status==='wrong'?'Incorrect':'Skipped')}<b>Answer · ${e(q.key.join(', '))}</b></div><small>Your answer · ${e(selected.join(', ')||'None')}</small>
-       <h3>Explanation</h3><div class="explanation">${blocks(q.explanation)}${Object.entries(q.feedback||{}).map(([key,body])=>`<div class="option-notes"><b>Option ${e(key)}</b>${blocks(body)}</div>`).join('')}</div></article>`:''}
-      </div>${focused?`<dialog class="focus-map" aria-labelledby="question-map"><div class="stack">${navigation}</div></dialog>`:
-        `<aside class="panel navigator stack">${navigation}</aside>`}</div>`
+       <h3>Explanation</h3><div class="explanation">${explanation(q,compact?.matches)}</div></article>`:''}
+       ${compact?.matches?actions:''}
+      </div>${useMap?'<dialog class="focus-map" aria-labelledby="question-map"></dialog>':
+        `<aside class="panel navigator stack">${navigation(false,answered,progress)}</aside>`}</div>`
   }
   async function finish(auto=false) {
     if(submitting||readOnly)return
@@ -278,6 +298,9 @@ export async function openAttempt(root,ui,opts) {
     if(cmd==='focus')return toggleFocus()
     if(cmd==='jump'){
       const map=root.querySelector('.focus-map')
+      // Build the potentially long grid only when the learner opens it.
+      const answered=countAnswered(a)
+      map.innerHTML=`<div class="stack">${navigation(true,answered,pct(answered,qs.length))}</div>`
       map.showModal()
       map.querySelector('[aria-current]').focus()
       return
@@ -327,16 +350,23 @@ export async function openAttempt(root,ui,opts) {
     if(cmd==='check'){
       const feedback=root.querySelector('.feedback')
       feedback?.focus({preventScroll:true})
-      feedback?.scrollIntoView({block:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+      feedback?.scrollIntoView({block:compact?.matches?'start':'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
     }
   }
+  function changeLayout(){
+    if(gen!==generation||submitting)return
+    root.querySelector('.focus-map[open]')?.close()
+    render()
+  }
+  compact?.addEventListener?.('change',changeLayout)
+  clearLayout=()=>compact?.removeEventListener?.('change',changeLayout)
   render()
   if(!readOnly&&a.deadline)ticker=setInterval(()=>{
     const left=a.deadline-Date.now()
     if(left<=0)return finish(true)
     const span=root.querySelector('#timer')
     if(span)span.textContent=clock(left)
-    const mapTimer=focused&&root.querySelector('#map-timer')
+    const mapTimer=root.querySelector('#map-timer')
     if(mapTimer)mapTimer.textContent=clock(left)
   },500)
 }
@@ -416,22 +446,39 @@ export async function summary(root,ui,opts) {
       <button type="button" class="btn small" data-reset-review>Reset</button>
     </div>
     <div class="review-list"></div>
+    <nav class="course-pager review-pager" aria-label="Answer pages" hidden>
+      <button type="button" aria-label="Previous answers">${icon('chevron')}</button>
+      <select aria-label="Jump to answer page"></select>
+      <button type="button" aria-label="Next answers">${icon('chevron')}</button>
+    </nav>
   </section>`
   const filter=root.querySelector('[aria-label="Review filter"]')
   const topic=root.querySelector('[aria-label="Review topic"]')
   const search=root.querySelector('input[type=search]')
   const reset=root.querySelector('[data-reset-review]')
-  function draw(){
+  const pager=root.querySelector('.review-pager')
+  const jumps=pager.querySelector('select')
+  const [previous,next]=pager.querySelectorAll('button')
+  const perPage=window.matchMedia?.('(max-width: 820px)').matches?6:15
+  function draw(page=0){
     const f=filter.value,needle=search.value.trim().toLowerCase()
     const domain=topic.value===''?null:ranked[Number(topic.value)].domain
     const list=rows.filter(item=>{
       if(domain!==null&&domain!==item.domain)return false
       if(f&&!(f==='flagged'?item.flag:f==='missed'?item.status!=='correct':item.status===f))return false
-      return !needle||String(item.index+1)===needle.replace(/^#/,'')||item.search.includes(needle)
+      if(/^#\d+$/.test(needle))return String(item.index+1)===needle.slice(1)
+      return !needle||String(item.index+1)===needle||item.search.includes(needle)
     })
     reset.disabled=!(f||needle||domain!==null)
-    root.querySelector('.result-tally').textContent=list.length+' of '+qs.length+(qs.length===1?' question':' questions')
-    root.querySelector('.review-list').innerHTML=list.map(({q,status,index,flag,domain})=>{
+    const pages=Math.ceil(list.length/perPage)
+    const start=page*perPage
+    pager.hidden=pages<=1
+    previous.disabled=page===0
+    next.disabled=page+1>=pages
+    jumps.innerHTML=Array.from({length:pages},(_,i)=>`<option value="${i}" ${page===i?'selected':''}>${i+1} / ${pages}</option>`).join('')
+    const range=pages>1?(start+1)+'–'+Math.min(start+perPage,list.length)+' of '+list.length:list.length+' of '+qs.length
+    root.querySelector('.result-tally').textContent=range+(qs.length===1?' question':' questions')
+    root.querySelector('.review-list').innerHTML=list.slice(start,start+perPage).map(({q,status,index,flag,domain})=>{
       const answer=a.answers[q.id]?.join(', ')||'—'
       return `<button type="button" class="review result-answer" data-review="${index}">
         <b class="result-number"><span class="sr-only">Question </span>${index+1}</b>
@@ -442,7 +489,16 @@ export async function summary(root,ui,opts) {
     }).join('')||'<p class="muted">No matching questions. Try another filter or reset the list.</p>'
   }
   draw()
-  topic.onchange=filter.onchange=search.oninput=draw
+  function turn(page){
+    draw(page)
+    const first=root.querySelector('.result-answer')
+    first?.focus({preventScroll:true})
+    first?.scrollIntoView({block:'start'})
+  }
+  jumps.onchange=()=>turn(jumps.selectedIndex)
+  previous.onclick=()=>turn(jumps.selectedIndex-1)
+  next.onclick=()=>turn(jumps.selectedIndex+1)
+  topic.onchange=filter.onchange=search.oninput=()=>draw()
   root.querySelector('#retry').onclick=()=>ui.go(a.mode,{courseId:a.courseId,testId:a.testId||(a.mode==='mock'?'mix':null)})
   root.onclick=ev=>{
     const b=ev.target.closest('button')

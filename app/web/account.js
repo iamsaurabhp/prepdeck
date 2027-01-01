@@ -46,14 +46,9 @@ function toggles(root) {
 }
 function entry(root, heading, detail, controls, error = '') {
   root.innerHTML = `<div class="welcome"><section class="entry" aria-label="Prepdeck sign-in">
-    <div class="entry-art">
-      <div class="entry-logo"><img src="./mark.svg" width="38" height="38" alt="">Prepdeck</div>
-      <img src="./hero.svg" alt="" class="deck-art">
-      <div class="entry-note"><h2>Make every question count.</h2>
-      <p>Practice by topic, take a timed mock exam and revisit the questions you missed.</p></div>
-    </div>
+    <div class="entry-logo"><img src="./mark.svg" width="32" height="32" alt="">Prepdeck</div>
     <div class="entry-body"><div><h1>${e(heading)}</h1>${detail ? `<p class="muted">${e(detail)}</p>` : ''}</div>
-      ${detail || error ? `<p class="account-status" role="status">${e(error)}</p>` : ''}
+      <p class="account-status" role="status">${e(error)}</p>
       ${controls}
     </div></section></div>`
 }
@@ -66,15 +61,15 @@ export async function prepareInvite(root) {
     sessionStorage.removeItem(nextKey())
     entry(root, 'Student invitation', '', inlineLoading('Checking your invitation…'))
     const { username } = await inspectInvite(token)
-    entry(root, 'Set your password', 'Use your invitation to sign in as a student.', `
+    entry(root, 'Set your password', '', `
       <form method="post" class="stack">
         <label class="field">Student username<input name="username" autocomplete="username" readonly value="${e(username)}"></label>
         ${passwordField('New password', 'password', true)}
         ${passwordField('Confirm password', 'repeat', true)}
-        <small>Use 15 to 256 characters. Choose a password you don’t use elsewhere.</small>
+        <small>Use a unique password with 15–256 characters.</small>
         <button type="submit" class="btn primary">Save password and sign in ${icon('arrow')}</button>
       </form>
-      <p class="entry-help muted">Your admin can see your results. Other students can’t see them.</p>
+      <p class="entry-help muted">Only you and your admin can see your results.</p>
       <a href="./" class="entry-cancel">Cancel</a>`)
     toggles(root)
     const form = root.querySelector('form')
@@ -152,9 +147,9 @@ export async function loginScreen(root, configured, error) {
   if (setup) sessionStorage.setItem(nextKey(), 'settings')
   else sessionStorage.removeItem(nextKey())
   const studentButton = `<a class="btn primary" href="${e(studentLink())}" rel="noreferrer">Student sign-in ${icon('arrow')}</a>`
-  entry(root, setup ? 'Admin sign-in' : 'Welcome back',
-    setup ? 'Verify your GitHub account to manage your password.' : 'Sign in to your study library.', `
-    ${setup ? '' : `<div class="segmented account-mode" role="group" aria-label="Choose account type">
+  entry(root, setup ? 'Admin sign-in' : 'Sign in',
+    setup ? 'Verify your GitHub account to manage your password.' : '', `
+    ${setup ? '' : `<div class="account-mode" role="group" aria-label="Choose account type">
       <button type="button" data-mode="student">Student</button>
       <button type="button" data-mode="admin">Admin</button></div>`}
     <div class="password-entry" hidden></div>
@@ -194,7 +189,7 @@ export async function loginScreen(root, configured, error) {
         help.textContent = 'Continue to the private study site to enter your username and password. New students need an invitation from the admin.'
       } else {
         passwordLogin(root, true)
-        help.textContent = 'New here? Open the invitation from your admin. If you forgot your password, ask for a new link.'
+        help.textContent = 'New here? Open your invitation link. For a password reset, ask your admin for a new link.'
       }
       return
     }
@@ -208,7 +203,7 @@ export async function loginScreen(root, configured, error) {
       }
       passwordLogin(root, false)
       owner.classList.remove('primary')
-      help.textContent = 'Forgot your password? Sign in with GitHub to reset it in Settings.'
+      help.textContent = 'Forgot your password? Use GitHub to sign in, then reset it in Settings.'
     } catch {
       if (selected === mode) help.textContent = 'Password sign-in is temporarily unavailable. You can still use GitHub.'
     }
