@@ -22,3 +22,8 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
+# Leptos 0.8 still imports the old macro crate by name. Route those imports
+# through a local re-export of its maintained successor until Leptos migrates.
+[patch.crates-io]
+paste = { path = "compat-paste" }
+
