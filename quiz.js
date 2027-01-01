@@ -2,8 +2,8 @@ import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date}
 import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
 import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
 
-let ticker, generation=0
-export function leaveQuiz(){clearInterval(ticker);generation++}
+let ticker, generation=0, clearFocus
+export function leaveQuiz(){clearFocus?.();clearInterval(ticker);generation++}
 const primary='primary', label=(id,t)=>`<span class="pill ${e(id)}">${e(t)}</span>`
 const countAnswered=a=>Object.values(a.answers).filter(x=>x.length).length
 function save(a) {
@@ -146,8 +146,31 @@ export async function openAttempt(root,ui,opts) {
   }
   const readOnly=!!a.score
   let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
-  let submitting=false
+  let submitting=false,focused=false
   const isChecked=q=>readOnly||a.checked.includes(q.id)
+  // Focus mode belongs to this view. It never changes a session or its deadline.
+  function exitOnEscape(ev){
+    if(ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
+    ev.preventDefault()
+    toggleFocus()
+  }
+  function toggleFocus(){
+    if(focused)clearFocus()
+    else{
+      focused=true
+      document.body.classList.add('quiz-focus')
+      document.addEventListener('keydown',exitOnEscape)
+      clearFocus=()=>{
+        focused=false
+        document.body.classList.remove('quiz-focus')
+        document.removeEventListener('keydown',exitOnEscape)
+        clearFocus=undefined
+      }
+    }
+    render()
+    window.scrollTo(0,0)
+    root.querySelector('[data-q="focus"]').focus({preventScroll:true})
+  }
   function current(){
     if(gen!==generation)return false
     const latest=value('attempt',a.id)
@@ -170,6 +193,7 @@ export async function openAttempt(root,ui,opts) {
     i=id
     if(!readOnly){a.position=i;persist()}
     render();window.scrollTo(0,0)
+    root.querySelector('.question-position')?.focus({preventScroll:true})
   }
   function render(){
     const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
@@ -177,11 +201,29 @@ export async function openAttempt(root,ui,opts) {
     const last=i===qs.length-1
     const picked=k=>selected.includes(k)
     const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
-    root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+(readOnly?'Results':'Save & exit'),'ghost small',a.id)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
-      <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer">${left}</b></span>`:''}
-      ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div></div>
+    const answered=countAnswered(a),progress=pct(answered,qs.length)
+    const navigation=`<div class="toolbar"><h3 id="question-map">Questions</h3><div class="actions">
+        <small>${answered} / ${qs.length}${focused?' answered':''}</small>
+        ${focused?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
+       <div class="bar"><i style="width:${progress}%"></i></div>
+       <div class="qnums">${qs.map((o,k)=>{
+         const flagged=a.flagged.includes(o.id)
+         const state=isChecked(o)?grade(o,a.answers[o.id]):a.answers[o.id]?.length?'answered':'unanswered'
+         return `<button type="button" data-num="${k}" title="Question ${k+1}" aria-label="Question ${k+1}, ${state}${flagged?', flagged':''}" ${i===k?'aria-current="step"':''} class="${i===k?'here ':''}${state} ${flagged?'flagged':''}">${k+1}</button>`
+       }).join('')}</div>
+       <div class="toolbar"><small>${e(a.flagged.length)} flagged · ${qs.length-answered} unanswered</small>
+       ${focused&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${left}</b></span>`:''}</div>`
+    const position=`Question ${e(i+1)} / ${qs.length}`
+    const back=readOnly?'Results':'Save & exit'
+    root.innerHTML=`<div class="toolbar quiz-head"><div class="row">${btn(readOnly?'result':'home',icon('back')+'<span>'+back+'</span>','ghost small',a.id,`title="${back}"`)}<b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
+      <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer" role="timer">${left}</b></span>`:''}
+      <button type="button" class="btn small" data-q="focus" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
+      ${readOnly?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
+      ${focused?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
       <div class="quiz-grid"><div class="panel stack quiz-main">
-       <div class="toolbar"><div class="row"><span class="pill">Question ${e(i+1)} / ${qs.length}</span></div>
+       <div class="toolbar"><div class="row">${focused?
+         `<button type="button" class="pill question-position" data-q="jump" aria-haspopup="dialog" title="Jump to a question">${position}<span class="sr-only">, jump to a question</span>${icon('chevron')}</button>`:
+         `<span tabindex="-1" class="pill question-position">${position}</span>`}</div>
        <div class="actions">${readOnly?'':`<button type="button" class="iconBtn ${marked?'selected':''}" data-q="flag" aria-label="Flag for review" title="Flag for this session" aria-pressed="${marked}">${icon('flag')}</button>`}
        <button type="button" class="iconBtn ${saved?'selected':''}" data-q="bookmark" aria-label="Bookmark question" title="Bookmark question" aria-pressed="${saved}">${icon('bookmark')}</button></div></div>
        <div class="prompt"><small>${e(q.domain)}</small>${blocks(q.prompt)}</div>
@@ -193,12 +235,10 @@ export async function openAttempt(root,ui,opts) {
        <div class="toolbar"><button type="button" data-q="prev" class="btn" ${i===0?'disabled':''}>${icon('back')} Previous</button><div class="actions">
        ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
        <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>
-       ${checked?`<article class="feedback stack"><div class="row">${label(status,status==='correct'?'Correct':status==='wrong'?'Incorrect':'Skipped')}<b>Answer · ${e(q.key.join(', '))}</b></div><small>Your answer · ${e(selected.join(', ')||'None')}</small>
+       ${checked?`<article class="feedback stack" tabindex="-1"><div class="row">${label(status,status==='correct'?'Correct':status==='wrong'?'Incorrect':'Skipped')}<b>Answer · ${e(q.key.join(', '))}</b></div><small>Your answer · ${e(selected.join(', ')||'None')}</small>
        <h3>Explanation</h3><div class="explanation">${blocks(q.explanation)}${Object.entries(q.feedback||{}).map(([key,body])=>`<div class="option-notes"><b>Option ${e(key)}</b>${blocks(body)}</div>`).join('')}</div></article>`:''}
-      </div><aside class="panel navigator stack">
-       <div class="toolbar"><h3>Questions</h3><small>${countAnswered(a)}/${qs.length}</small></div><div class="bar"><i style="width:${pct(countAnswered(a),qs.length)}%"></i></div>
-       <div class="qnums">${qs.map((o,k)=>`<button type="button" data-num="${k}" title="Question ${k+1}" class="${i===k?'here ':''}${isChecked(o)?grade(o,a.answers[o.id]):a.answers[o.id]?.length?'answered':''} ${a.flagged.includes(o.id)?'flagged':''}">${k+1}</button>`).join('')}</div>
-       <small>${e(a.flagged.length)} flagged · ${qs.length-countAnswered(a)} unanswered</small></aside></div>`
+      </div>${focused?`<dialog class="focus-map" aria-labelledby="question-map"><div class="stack">${navigation}</div></dialog>`:
+        `<aside class="panel navigator stack">${navigation}</aside>`}</div>`
   }
   async function finish(auto=false) {
     if(submitting||readOnly)return
@@ -206,6 +246,7 @@ export async function openAttempt(root,ui,opts) {
     if(submitting||!current())return
     if(!readOnly&&a.deadline&&Date.now()>=a.deadline)auto=true
     submitting=true;clearInterval(ticker)
+    root.querySelector('.focus-map[open]')?.close()
     if(auto){close();toast('Time is up. Your saved answers were graded.')}
     try {await finishAttempt(a,qs)}catch(err){toast(err.message)}
     if(gen===generation)await ui.go('result',{id:a.id})
@@ -219,14 +260,30 @@ export async function openAttempt(root,ui,opts) {
     }
     if(!readOnly&&a.deadline&&Date.now()>=a.deadline)return finish(true)
     const q=qs[i],b=ev.target.closest('button'),cmd=b?.dataset.q
-    if(b?.dataset.num!==undefined)return move(Number(b.dataset.num))
+    if(cmd==='focus')return toggleFocus()
+    if(cmd==='jump'){
+      const map=root.querySelector('.focus-map')
+      map.showModal()
+      map.querySelector('[aria-current]').focus()
+      return
+    }
+    if(cmd==='close-map')return b.closest('dialog').close()
+    if(b?.dataset.num!==undefined){
+      b.closest('dialog')?.close()
+      return move(Number(b.dataset.num))
+    }
     if(cmd==='next'||cmd==='prev')return move(i+(cmd==='next'?1:-1))
     if(cmd==='finish')return finish()
     if(cmd==='return')return ui.go('result',{id:a.id})
     if(cmd==='bookmark') {
       try{await put('bookmark',q.id,value('bookmark',q.id)?null:{attemptId:a.id,courseId:a.courseId,examCode:a.examCode,title:shortPrompt(q),domain:q.domain})
         if(submitting||!current())return
-        render()
+        // A delayed save must not dismiss the question map or steal keyboard focus.
+        if(qs[i]===q){
+          const button=root.querySelector('[data-q="bookmark"]'),saved=!!value('bookmark',q.id)
+          button?.classList.toggle('selected',saved)
+          button?.setAttribute('aria-pressed',String(saved))
+        }
         document.querySelector('#countSaved').textContent=all('bookmark').length||''
       }catch(err){toast(err.message)}
       return
@@ -248,8 +305,15 @@ export async function openAttempt(root,ui,opts) {
       else return toast('Deselect a choice before selecting another.')
       a.answers[q.id]=selected
     }
+    const refocus=document.activeElement===b
     a.position=i;persist();render()
-    if(cmd==='check')root.querySelector('.feedback')?.scrollIntoView({block:'nearest',behavior:'smooth'})
+    if(refocus&&cmd==='flag')root.querySelector('[data-q="flag"]')?.focus({preventScroll:true})
+    if(refocus&&b?.dataset.pick)root.querySelectorAll('[data-pick]')[q.options.findIndex(o=>o.id===b.dataset.pick)]?.focus({preventScroll:true})
+    if(cmd==='check'){
+      const feedback=root.querySelector('.feedback')
+      feedback?.focus({preventScroll:true})
+      feedback?.scrollIntoView({block:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+    }
   }
   render()
   if(!readOnly&&a.deadline)ticker=setInterval(()=>{
@@ -257,6 +321,8 @@ export async function openAttempt(root,ui,opts) {
     if(left<=0)return finish(true)
     const span=root.querySelector('#timer')
     if(span)span.textContent=clock(left)
+    const mapTimer=focused&&root.querySelector('#map-timer')
+    if(mapTimer)mapTimer.textContent=clock(left)
   },500)
 }
 export async function summary(root,ui,opts) {

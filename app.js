@@ -1,9 +1,11 @@
 import wasm, {mount_app,set_page,correct} from './prepdeck.js'
-import {prepare,signIn,signOut} from './transport.js'
+import {prepare,signOut} from './transport.js'
 import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,flush} from './data.js'
 import {pct,installGrader} from './engine.js'
 import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions} from './ui.js'
 import {setup,openAttempt,summary,leaveQuiz,checkExpired} from './quiz.js'
+
+import {adminPanel,loginScreen,openAccount} from './account.js'
 
 const $=x=>document.querySelector(x)
 const nav=new Set(['home','practice','mock','bookmark','history','chart','manage','settings'])
@@ -46,7 +48,7 @@ async function go(page,opts={},hold=false) {
     if(page==='result')await summary(root,ui,opts)
     if(page==='history')historyView(root)
     if(page==='bookmark')bookmarks(root)
-    if(page==='settings')settings(root)
+    if(page==='settings')settings(root,opts.admin)
     if(page==='chart')await (await import('./insights.js')).insights(root,ui)
     if(page==='manage')await (await import('./manage.js')).manage(root,ui)
     if(current===token)content.replaceChildren(root)
@@ -99,14 +101,15 @@ function bookmarks(root){
   if(!list.length)return empty(root,'No bookmarks yet','Select the bookmark icon on a question to find it here later.')
   root.innerHTML=`<div class="panel rows">${list.map(({id,value:b})=>`<div class="list-row"><div class="grow"><small>${e(b.examCode)} · ${e(b.domain)}</small><h3>${e(b.title)}</h3></div>${btn('savedQ','Review','small',id)}${btn('removeSaved',icon('bookmark'),'selected iconBtn',id,'aria-label="Remove bookmark"')}</div>`).join('')}</div>`
 }
-function settings(root){
+function settings(root,admin=false){
   const p=prefs(),local=store.session.local,drafts=conflictDrafts()
   root.innerHTML=`<div class="panel stack"><h2>Preferences</h2>
     <form class="stack"><div class="grid2"><label class="field">Appearance<select name="theme"><option value="light">Light</option><option value="dark" ${p.theme==='dark'?'selected':''}>Dark</option></select></label>
     <label class="field">Default practice size<input type="number" name="size" min="1" max="500" value="${e(p.size||10)}" required></label></div>
     <label class="field">Preferred course<select name="favorite">${courseOptions(courses(),p.favorite)}</select></label>
     <div><button class="btn primary">Save preferences</button></div></form></div>
-    <div class="panel stack"><h2>Data & sync</h2><p>${local?'Progress is saved to SQLite on this computer. All browsers using this local address share one profile.':'Progress is saved to your private D1 database. Use the same GitHub account to continue on another device.'}</p>
+    ${local?'':'<section id="admin-panel" class="panel stack"></section>'}
+    <div class="panel stack"><h2>Data & sync</h2><p>${local?'Progress is saved to SQLite on this computer. All browsers using this local address share one profile.':'Progress is saved to your private D1 database. Sign in with GitHub or your admin password to continue on another device.'}</p>
     <div class="actions">${btn('sync',icon('sync')+' Check for updates')}${btn('backup',icon('download')+' Export progress')}${btn('restore','Restore progress')}<input hidden type="file" accept=".json" id="fileRestore"></div>
     <small>Use a progress file when moving to a new installation of the same question bank.</small></div>
     ${drafts.length?`<div class="panel stack"><h2>Conflicting edits</h2><p>A different browser saved changes first. You can download your ${drafts.length} local draft(s) as JSON and compare them with the current records. Apply any changes manually in the editor.</p><div>${btn('drafts','Download drafts')}</div></div>`:''}
@@ -117,6 +120,7 @@ function settings(root){
     const fields=Object.fromEntries(new FormData(ev.target))
     try {await put('settings','preferences',{...fields,size:Number(fields.size)});applyTheme();toast('Preferences saved')} catch(err){toast(err.message)}
   }
+  if(!local)adminPanel(root.querySelector('#admin-panel'),admin)
   root.querySelector('#fileRestore').onchange=async ev=>{
     const file=ev.target.files[0];ev.target.value=''
     if(!file||!await confirm('Restore saved work?','Import missing records from this backup. Existing records are kept.','Restore'))return
@@ -169,7 +173,7 @@ document.addEventListener('click',async ev=>{
     }
     if(a==='backup'){await (await import('./backup.js')).exportData()}
     if(a==='restore')$('#fileRestore').click()
-    if(a==='login')await signIn()
+    if(a==='login')location.replace(new URL('.',location.href))
     if(a==='logout'){await flush();await signOut()}
   } catch(err){toast(err.message)}
 })
@@ -179,9 +183,10 @@ async function main(){
     try{await prepare()}catch(err){loginError=err.message}
     await init()
     if(!store.session.user){
-      $('#root').innerHTML=`<div class="loading"><div class="panel stack login"><img width="48" src="./mark.svg" alt=""><h1>Prepdeck</h1><p>${loginError?e(loginError):location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'Sign in to open your private study library.'}</p>${store.session.configured?'<button data-action="login" class="btn primary">Sign in with GitHub</button>':'<p>Configure GitHub sign-in before opening this site.</p>'}</div></div>`
-      return
+      const error=loginError||(location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'')
+      return await loginScreen($('#root'),store.session.configured,error)
     }
+    const account=!store.session.local&&openAccount()
     applyTheme()
     await wasm()
     installGrader(correct)
@@ -199,7 +204,8 @@ async function main(){
       el.title='Sign in to keep syncing this tab'
       toast('Your session expired. Sign in again to sync saved drafts.')
     })
-    await go('home')
+    if(account)await go('settings',{admin:true})
+    else await go('home')
     if(await checkExpired() && view==='home')await ui.rerender()
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})
     window.addEventListener('online',()=>sync())

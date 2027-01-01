@@ -75,6 +75,41 @@ export async function request(path, init = {}) {
   return response
 }
 
+// This derived value is a login credential. Keep it out of URLs, storage,
+// progress exports and the offline retry queue.
+export async function passwordProof(password, salt) {
+  if (!validProof(salt)) throw new Error('Password sign-in is unavailable. Use GitHub to set it up.')
+  const utf8 = new TextEncoder()
+  const source = await crypto.subtle.importKey('raw', utf8.encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits({
+    name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: utf8.encode('prepdeck-admin-v1:' + salt)
+  }, source, 256)
+  return encode(bits)
+}
+
+export async function adminSignIn(username, password, salt) {
+  const origin = backend()
+  if (window.top && window.top !== window) throw new Error('Open Prepdeck in its own tab.')
+  const current = ++flow
+  const proof = await passwordProof(password, salt)
+  if (current !== flow) return
+  const path = '/api/admin/login'
+  const init = { method:'POST', headers:{ 'Content-Type':'application/json' },
+    signal:AbortSignal.timeout(18000), body:JSON.stringify({ username:username.trim(), proof }),
+    cache:'no-store', redirect:'error', referrerPolicy:'no-referrer' }
+  const response = origin ? await remote(origin, path, init) : await fetch(path, init)
+  const result = await response.json().catch(() => null)
+  if (current !== flow) return
+  if (!response.ok) throw new Error(result?.error || 'Sign-in failed. Please try again.')
+  if (origin) {
+    if (!validToken(result?.token)) throw loginError()
+    const session = tab(origin)
+    session.forget('verifier')
+    session.put('token', result.token)
+  } else if (!result?.ok) throw loginError()
+  window.location.replace(directory())
+}
+
 export async function signIn() {
   const origin = backend()
   if (window.top && window.top !== window) throw new Error('Open this app in its own browser tab to sign in.')
