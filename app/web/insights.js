@@ -1,6 +1,6 @@
-import { attempts, courses, coursePool, store } from './data.js'
+import { attempts, courses, courseIndex, store } from './data.js'
 import { pct, reviewMap, summarize } from './engine.js'
-import { clock } from './ui.js'
+import { clock, loadingView } from './ui.js'
 
 let selectedCourse = ''
 const number = n => Number(n).toLocaleString('en-US')
@@ -112,8 +112,8 @@ function topicPanel(topics) {
   </section>`
 }
 
-function bindTopics(root, topics, pool, courseId, {e, go, icon}) {
-  const active = new Set(pool.map(q => q.domain))
+function bindTopics(root, topics, courseId, {e, go, icon}) {
+  let active
   const selector = root.querySelector('[data-topic-sort]')
   const list = root.querySelector('[data-topics]')
   function draw() {
@@ -126,9 +126,10 @@ function bindTopics(root, topics, pool, courseId, {e, go, icon}) {
         <div class="bar" aria-hidden="true"><i style="width:${pct(t.correct,t.total)}%"></i></div>
         <strong>${percent(t.correct,t.total)}</strong>
       </div>
-      ${active.has(t.domain) ? `<button class="btn small" type="button" data-topic="${i}" aria-label="Practice ${e(t.domain)}">Practice ${icon('arrow')}</button>` : '<small>Unavailable</small>'}
+      ${!active ? '' : active.has(t.domain) ? `<button class="btn small" type="button" data-topic="${i}" aria-label="Practice ${e(t.domain)}">Practice ${icon('arrow')}</button>` : '<small>Unavailable</small>'}
     </div>`)
-    list.innerHTML = data.slice(0,5).join('') + (rows.length > 5 ? `<details>
+    const expanded = list.querySelector('details')?.open
+    list.innerHTML = data.slice(0,5).join('') + (rows.length > 5 ? `<details${expanded ? ' open' : ''}>
       <summary>${number(rows.length - 5)} more ${rows.length === 6 ? 'topic' : 'topics'}</summary>
       ${data.slice(5).join('')}</details>` : '')
     for (const button of list.querySelectorAll('[data-topic]')) {
@@ -137,6 +138,10 @@ function bindTopics(root, topics, pool, courseId, {e, go, icon}) {
   }
   if (selector) selector.onchange = draw
   draw()
+  return pool => {
+    active = new Set(pool.map(q => q.domain))
+    draw()
+  }
 }
 
 export async function insights(root, ui) {
@@ -170,6 +175,11 @@ export async function insights(root, ui) {
     </label>
     ${pending ? `<button type="button" class="btn" data-continue>${icon('play')} Resume ${pending.mode === 'practice' ? 'practice' : 'mock exam'}</button>` : ''}
   </div>`
+  function bindPractice(scope) {
+    for (const el of scope.querySelectorAll('[data-insight-filter]')) {
+      el.onclick = () => go('practice', {courseId:course.id, filter:el.dataset.insightFilter})
+    }
+  }
   function render(body) {
     root.innerHTML = `<div class="stack insights">${picker}${body}</div>`
     root.querySelector('[data-insight-course]').onchange = async event => {
@@ -178,9 +188,7 @@ export async function insights(root, ui) {
       document.querySelector('[data-insight-course]')?.focus({preventScroll:true})
     }
     if (pending) root.querySelector('[data-continue]').onclick = () => go('quiz', {id:pending.id})
-    for (const el of root.querySelectorAll('[data-insight-filter]')) {
-      el.onclick = () => go('practice', {courseId:course.id, filter:el.dataset.insightFilter})
-    }
+    bindPractice(root)
   }
   if (!done.length) {
     const ready = course.tests.some(t => t.questionCount > 0)
@@ -193,7 +201,7 @@ export async function insights(root, ui) {
     return
   }
 
-  const pool = await coursePool(course)
+  // Scores and topics come from saved attempts. Only coverage needs a bank read.
   const right = done.reduce((n,a) => n + a.score.correct, 0)
   const wrong = done.reduce((n,a) => n + a.score.wrong, 0)
   const skipped = done.reduce((n,a) => n + a.score.skipped, 0)
@@ -206,8 +214,31 @@ export async function insights(root, ui) {
     ${metric('Correct answers',number(right),'check')}
     ${metric('Skipped',number(skipped),'chevron')}
   </div>
-  <div class="insight-grid">${scoresCard(done,ui)}${coverageCard(pool,done,ui)}</div>${topicPanel(topics)}`)
+  <div class="insight-grid">${scoresCard(done,ui)}${loadingView('coverage')}</div>${topicPanel(topics)}`)
   bindScores(root, done, ui)
-  bindTopics(root, topics, pool, course.id, ui)
+  const enableTopics = bindTopics(root, topics, course.id, ui)
+  const grid = root.querySelector('.insight-grid')
+  // Each course owns its own grid. A slow response cannot update another course.
+  async function loadCoverage() {
+    const slot = grid.lastElementChild
+    try {
+      const pool = await courseIndex(course)
+      if (slot !== grid.lastElementChild) return
+      slot.outerHTML = coverageCard(pool, done, ui)
+      bindPractice(grid.lastElementChild)
+      enableTopics(pool)
+    } catch {
+      if (slot !== grid.lastElementChild) return
+      slot.outerHTML = `<section class="panel insight-coverage">
+        <h2>Course coverage</h2><p role="status">Couldn’t check which questions are available. Your scores are still here.</p>
+        <button class="btn small" type="button" data-retry-coverage>${icon('sync')} Retry coverage</button>
+      </section>`
+      grid.querySelector('[data-retry-coverage]').onclick = () => {
+        grid.lastElementChild.outerHTML = loadingView('coverage')
+        void loadCoverage()
+      }
+    }
+  }
+  void loadCoverage()
 }
 

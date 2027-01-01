@@ -2,7 +2,7 @@ import wasm, {mount_app,set_page,correct} from './prepdeck.js'
 import {prepare,signOut} from './transport.js'
 import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,flush} from './data.js'
 import {pct,installGrader} from './engine.js'
-import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions} from './ui.js'
+import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView} from './ui.js'
 import {setup,openAttempt,summary,leaveQuiz,checkExpired} from './quiz.js'
 
 import {adminPanel,loginScreen,openAccount,prepareInvite} from './account.js'
@@ -34,11 +34,25 @@ function updateBadges(){
   $('#countSaved').textContent=all('bookmark').filter(r=>!student()||canStudy(value('attempt',r.value.attemptId)?.courseId)).length||''
   syncStatus()
 }
+function setMenu(open){
+  document.body.classList.toggle('open',open)
+  const button=$('.mobile [data-action=menu]')
+  button?.setAttribute('aria-controls','rail')
+  button?.setAttribute('aria-expanded',String(open))
+  if(open)($('#rail .nav-link[aria-current]')||$('#rail .nav-link'))?.focus({preventScroll:true})
+}
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&document.body.classList.contains('open')&&!$('dialog[open]')){
+    event.preventDefault()
+    setMenu(false)
+    $('.mobile [data-action=menu]')?.focus({preventScroll:true})
+  }
+})
 async function go(page,opts={},hold=false) {
   if((student()&&['students','manage'].includes(page))||(store.session?.local&&page==='students'))return
   const current=++token
   leaveQuiz()
-  document.body.classList.remove('open')
+  setMenu(false)
   document.body.classList.toggle('in-quiz',page==='quiz')
   view=page;options=opts
   set_page(page,page==='home'?dashboard():undefined)
@@ -47,9 +61,7 @@ async function go(page,opts={},hold=false) {
   root.className='stack view'
   const content=$('#content')
   if(!hold){
-    content.innerHTML='<div class="loading page-loading" role="status"><div class="boot-track" aria-hidden="true"></div><span></span></div>'
-    const titles={students:'students',practice:'practice',mock:'mock exams',quiz:'questions',result:'results',manage:'courses',settings:'settings'}
-    content.querySelector('span').textContent='Loading '+(titles[page]||'your library')+'…'
+    if(!['home','history','bookmark','settings'].includes(page))content.innerHTML=loadingView(page)
     window.scrollTo(0,0)
   }
   try{
@@ -148,17 +160,20 @@ function settings(root,admin=false){
   root.querySelector('form').onsubmit=async ev=>{
     ev.preventDefault()
     const fields=Object.fromEntries(new FormData(ev.target))
+    const restore=busyButton(ev.submitter,'Saving…')
     try {await put('settings','preferences',{...fields,size:Number(fields.size)});applyTheme();toast('Preferences saved')} catch(err){toast(err.message)}
+    finally{restore()}
   }
   if(learner)return
   if(!local)adminPanel(root.querySelector('#admin-panel'),admin)
   root.querySelector('#fileRestore').onchange=async ev=>{
     const file=ev.target.files[0];ev.target.value=''
     if(!file||!await confirm('Restore saved work?','Import missing records from this backup. Existing records are kept.','Restore'))return
+    const restore=busyButton(root.querySelector('[data-action=restore]'),'Restoring…')
     try{
       const {added,skipped,reasons}=await (await import('./backup.js')).importData(file)
       applyTheme();ui.rerender();toast('Restored '+added+' records. Skipped '+skipped+'. '+reasons.join(' '))
-    }catch(err){toast(err.message)}
+    }catch(err){toast(err.message)}finally{restore()}
   }
 }
 async function sync(force=false) {
@@ -184,12 +199,16 @@ document.addEventListener('click',async ev=>{
   const b=ev.target.closest('[data-action]')
   if(!b||b.disabled||ev.defaultPrevented)return
   const {action:a,id}=b.dataset
+  let restore
   try{
     if(student()&&['manage','students','backup','restore','drafts'].includes(a))return
     if(nav.has(a))return go(a)
     if(a==='course'||a==='course-mock')return go(a==='course'?'practice':'mock',{courseId:id})
-    if(a==='menu')document.body.classList.toggle('open')
-    if(a==='sync')return sync(true)
+    if(a==='menu')setMenu(!document.body.classList.contains('open'))
+    if(a==='sync'){
+      restore=busyButton(b,b.id==='sync'?undefined:'Checking for updates…')
+      return await sync(true)
+    }
     if(a==='warm')return go('practice',{courseId:$('#quick').value,quick:true})
     if(a==='resume'||a==='result')return go(a==='resume'?'quiz':'result',{id})
     if(a==='savedQ') {
@@ -203,11 +222,11 @@ document.addEventListener('click',async ev=>{
       link.download='prepdeck-conflicts.json';link.click()
       setTimeout(()=>URL.revokeObjectURL(link.href),15000)
     }
-    if(a==='backup'){await (await import('./backup.js')).exportData()}
+    if(a==='backup'){restore=busyButton(b,'Exporting…');await (await import('./backup.js')).exportData()}
     if(a==='restore')$('#fileRestore').click()
     if(a==='login')location.replace(new URL('.',location.href))
-    if(a==='logout'){await flush();await signOut()}
-  } catch(err){toast(err.message)}
+    if(a==='logout'){restore=busyButton(b,'Signing out…');await flush();await signOut()}
+  } catch(err){toast(err.message)}finally{restore?.()}
 })
 async function main(){
   try{
@@ -222,8 +241,11 @@ async function main(){
     let loginError=''
     if(status)status.textContent='Checking your session…'
     try{await prepare()}catch(err){loginError=err.message}
-    if(status)status.textContent='Opening your library…'
-    await init()
+    // Only authenticated sessions need the Rust UI. Compile it while fetching study data.
+    await init(()=>{
+      if(status)status.textContent='Preparing your workspace…'
+      return wasm()
+    })
     if(!store.session.user){
       if(location.hash==='#students')sessionStorage.setItem('prepdeck:students','open')
       const error=loginError||(location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'')
@@ -236,8 +258,6 @@ async function main(){
     }
     const account=!store.session.local&&openAccount()&&!student()
     applyTheme()
-    if(status)status.textContent='Preparing your workspace…'
-    await wasm()
     installGrader(correct)
     mount_app(store.session.user.login,!!store.session.local,date(Date.now()),student())
     startImages()

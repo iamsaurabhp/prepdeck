@@ -36,6 +36,56 @@ export const clock=ms=>{
   const s=Math.max(0,Math.ceil(ms/1000))
   return [s>=3600?Math.floor(s/3600):null,Math.floor(s/60)%60,s%60].filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':')
 }
+export function busyButton(button, text) {
+  if (!button) return () => {}
+  const disabled = button.disabled
+  const label = button.textContent
+  const nodes = Array.from(button.childNodes || [])
+  const previous = button.getAttribute?.('aria-busy')
+  button.disabled = true
+  button.setAttribute?.('aria-busy', 'true')
+  if (text) button.textContent = text
+  return () => {
+    if (previous == null) button.removeAttribute?.('aria-busy')
+    else button.setAttribute?.('aria-busy', previous)
+    button.disabled = disabled
+    if (text && nodes.length && button.replaceChildren) button.replaceChildren(...nodes)
+    else if (text) button.textContent = label
+  }
+}
+export const inlineLoading = text =>
+  `<span class="wait-inline" role="status"><i class="wait-spinner" aria-hidden="true"></i>${e(text)}</span>`
+
+// The same placeholders work in a full view or in a single slow panel.
+const waitingViews = {
+  home: ['Opening your dashboard', 'list'],
+  practice: ['Preparing practice', 'question'],
+  mock: ['Preparing your mock exam', 'question'],
+  quiz: ['Getting your questions ready', 'question'],
+  result: ['Preparing your results', 'scores'],
+  chart: ['Preparing your analytics', 'scores'],
+  history: ['Finding your attempts', 'list'],
+  bookmark: ['Finding your bookmarks', 'list'],
+  students: ['Opening your student list', 'list'],
+  manage: ['Opening course manager', 'list'],
+  settings: ['Opening your settings', 'list'],
+  coverage: ['Checking course coverage', 'coverage']
+}
+export function loadingView(page) {
+  const [label, layout] = waitingViews[page] || waitingViews.home
+  const row = '<div class="wait-row"><i></i><div><i></i><i></i></div><i></i></div>'
+  const ring = '<div class="wait-ring"></div>'
+  const shapes = layout === 'scores'
+    ? `<div class="wait-plot">${'<i></i>'.repeat(6)}</div>${ring}`
+    : layout === 'coverage' ? ring + row.repeat(2) : row.repeat(layout === 'question' ? 4 : 3)
+  return `<section class="panel wait-view wait-${layout}">
+    <div class="wait-title" role="status">
+      <span class="wait-mark" aria-hidden="true"><img src="./mark.svg" alt="" width="44" height="44"></span>
+      <span>${label}</span><span class="wait-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    </div>
+    <div class="wait-preview" aria-hidden="true">${shapes}</div>
+  </section>`
+}
 export const modal=html=>{
   const d=document.querySelector('#modal')
   d.innerHTML=html

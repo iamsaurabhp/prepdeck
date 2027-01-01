@@ -1,4 +1,4 @@
-import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date} from './ui.js'
+import {icon,e,button as btn,toast,confirm,modal,close,courseOptions,clock,date,busyButton} from './ui.js'
 import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
 import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
 
@@ -37,7 +37,8 @@ export async function setup(root,ui,mode,opts) {
   const gen=generation
   const cs=courses(),pref=value('settings','preferences')||{}
   const course=cs.find(c=>c.id===(opts.courseId||pref.favorite))||cs[0]
-  if(!course&&store.session?.user?.role==='student'){root.innerHTML='<div class="panel empty"><h2>No assigned courses yet</h2><p>Ask your administrator to assign a course, then sign in again.</p></div>';return}
+  const learner=store.session?.user?.role==='student'
+  if(!course&&learner){root.innerHTML='<div class="panel empty"><h2>No assigned courses yet</h2><p>Ask your administrator to assign a course, then sign in again.</p></div>';return}
   if(!course){root.innerHTML='<div class="panel empty">Add a course in Course manager before starting.</div>';return}
   const mock=mode==='mock',tests=course.tests.filter(t=>t.questionCount)
   const active=tests.find(t=>t.id===opts.testId)||tests[0]
@@ -85,10 +86,11 @@ export async function setup(root,ui,mode,opts) {
   }
   const domains=[...new Set(pool.map(q=>q.domain))].sort()
   const chosen=opts.filter||'all'
+  const emptyCourse=learner?'This course has no questions yet. Choose another course or ask your administrator.':'No questions available. Create questions in Course manager.'
   root.innerHTML=`<div class="builder"><form class="panel stack">
     <div class="segmented"><button type="button" class="${!mock?'active':''}" data-mode="practice">${icon('target')} Practice</button><button type="button" class="${mock?'active':''}" data-mode="mock">${icon('mock')} Mock exam</button></div>
     <label class="field">Course<select name="course">${courseOptions(cs,course.id)}</select></label>
-    ${!pool.length?'<p>No questions available. Create questions in Course manager.</p>':mock?`
+    ${!pool.length?`<p>${emptyCourse}</p>`:mock?`
     <label class="field">Test<select name="test">${tests.map(t=>`<option value="${e(t.id)}" ${!custom&&t.id===active.id?'selected':''}>${e(t.title)} · ${e(t.questionCount)} questions</option>`).join('')}<option value="mix" ${custom?'selected':''}>Custom mock · mix questions across tests</option></select></label>
     ${custom?`<label class="field">Topic<select name="topic"><option value="">All topics</option>${domains.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('')}</select></label><div class="grid2"><label class="field">Question pool<select name="filter">${Object.entries(filterTypes).map(([id,[title,filter]])=>`<option value="${e(id)}">${title} (${pool.filter(filter).length})</option>`).join('')}</select></label><label class="field">Questions<input name="size" type="number" required min="1" value="${e(pref.size||10)}"></label></div>`:''}
     <div class="grid2"><label class="field">Time limit in minutes<input name="minutes" type="number" required min="0" max="1440" value="${e(course.minutes??90)}"><small>Use 0 for an untimed exam.</small></label>
@@ -106,6 +108,7 @@ export async function setup(root,ui,mode,opts) {
   root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>ui.go(b.dataset.mode,{courseId:course.id}))
   el.course.onchange=()=>ui.go(mode,{courseId:el.course.value})
   if(!pool.length)return
+  const start=f.querySelector('[type=submit]')
   const available=()=>standard?pool:pool.filter(q=>(!el.topic.value||q.domain===el.topic.value)&&filterTypes[el.filter.value][1](q))
   function update(){
     const count=available().length
@@ -113,18 +116,25 @@ export async function setup(root,ui,mode,opts) {
       el.size.max=Math.min(count||1,500)
       el.size.value=Math.min(Number(el.size.value)||pref.size||10,Number(el.size.max))
     }
-    f.querySelector('[type=submit]').disabled=!count
+    start.disabled=busy||!count
     f.querySelector('#available').textContent=count?count+' questions available':'No matching questions. Change the filters.'
   }
   if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
   if(!mock&&opts.topic&&domains.includes(opts.topic))el.topic.value=opts.topic
   if(!standard)el.topic.onchange=el.filter.onchange=update
   update()
-  f.onsubmit=ev=>{
+  f.onsubmit=async ev=>{
     ev.preventDefault()
+    if(busy||start.disabled||gen!==generation)return
     const group=available()
     const sorted=el.randomize.checked?shuffle(group):group
-    launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75))
+    const restore=busyButton(start,mock?'Starting exam…':'Starting practice…')
+    try{
+      await launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75))
+    }finally{
+      restore()
+      if(gen===generation)update()
+    }
   }
 }
 function blocks(list=[]) {
@@ -153,7 +163,7 @@ export async function openAttempt(root,ui,opts) {
   const isChecked=q=>readOnly||a.checked.includes(q.id)
   // Focus mode belongs to this view. It never changes a session or its deadline.
   function exitOnEscape(ev){
-    if(ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
+    if(submitting||ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
     ev.preventDefault()
     toggleFocus()
   }
@@ -251,7 +261,9 @@ export async function openAttempt(root,ui,opts) {
     submitting=true;clearInterval(ticker)
     root.querySelector('.focus-map[open]')?.close()
     if(auto){close();toast('Time is up. Your saved answers were graded.')}
+    const restore=Array.from(root.querySelectorAll('[data-q="finish"]'),button=>busyButton(button,'Saving…'))
     try {await finishAttempt(a,qs)}catch(err){toast(err.message)}
+    finally{for(const done of restore)done()}
     if(gen===generation)await ui.go('result',{id:a.id})
   }
   root.onclick=async ev=>{

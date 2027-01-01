@@ -29,7 +29,7 @@ function encode(data){
 
 async function fetchImage(path){
   check(uploadPath.test(path))
-  const result=await request(path,{cache:'no-store',redirect:'error'})
+  const result=await request(path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)})
   check(result.ok,'A saved image could not be read. Sign in and retry the backup.')
   const bytes=new Uint8Array(await result.arrayBuffer())
   return {path,type:result.headers.get('Content-Type').split(';')[0],data:encode(bytes)}

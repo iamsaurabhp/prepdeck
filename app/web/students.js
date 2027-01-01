@@ -1,5 +1,5 @@
 import { json } from './data.js'
-import { date, e, icon } from './ui.js'
+import { date, e, icon, busyButton } from './ui.js'
 
 const endpoint = '/api/students'
 const send = body => json(endpoint, {
@@ -194,11 +194,16 @@ export async function students(root, ui) {
         `<div class="empty"><span class="avatar">${people}</span><h3>No students yet</h3><p class="muted">Invite your first student to start tracking their progress here.</p></div>`}
     </section>`
 
-  root.onclick = ev => {
+  root.onclick = async ev => {
     const target = ev.target.closest('[data-student]')
     if (!target || target.disabled) return
     const cmd = target.dataset.student
-    if (cmd === 'refresh') return ui.rerender()
+    if (cmd === 'refresh') {
+      const restore = busyButton(target, 'Refreshing…')
+      try { await ui.rerender() }
+      finally { restore() }
+      return
+    }
     const student = list[target.closest('[data-index]')?.dataset.index]
     const dialog = ui.modal('<form method="dialog" class="stack student-dialog" autocomplete="off"></form>')
     const form = dialog.querySelector('.student-dialog')
@@ -224,12 +229,11 @@ export async function students(root, ui) {
       const body = read()
       const submit = form.querySelector('[type=submit]')
       const error = form.querySelector('[role=alert]')
-      const label = submit.textContent
+      const restore = busyButton(submit, cmd === 'create' ? 'Creating invite…' : 'Saving…')
       error.textContent = ''
       saving = true
       form.inert = true
       form.setAttribute('aria-busy', 'true')
-      submit.textContent = 'Saving…'
       try {
         const result = await send(body)
         changed = true
@@ -242,9 +246,9 @@ export async function students(root, ui) {
         }
       } catch (err) {
         error.textContent = err.message
-        submit.textContent = label
         error.scrollIntoView({ block:'nearest' })
       } finally {
+        restore()
         saving = false
         form.inert = false
         form.removeAttribute('aria-busy')

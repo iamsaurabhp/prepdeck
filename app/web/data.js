@@ -58,13 +58,15 @@ function restorePending() {
     pending.set(key,r); store.rows.set(key,r)
   }
 }
-export async function init() {
+export async function init(onAuthenticated) {
   store.session=await json('/api/session')
   if (!store.session.user) return
   const scope=storageScope()+store.session.user.id+':'
   prefix='prepdeck:pending:'+scope
   conflictPrefix='prepdeck:conflicts:'+scope
-  const [cat,state]=await Promise.all([json('/bank/catalog.json'),readState()])
+  // Start the signed-in UI alongside the two independent data requests.
+  const ready=onAuthenticated?.()
+  const [cat,state]=await Promise.all([json('/bank/catalog.json'),readState(),ready])
   store.catalog=cat
   if(store.session.user.role==='student'){
     for(const r of cat.sharedRecords||[])if(r.kind==='question')store.rows.set('question/'+r.id,r)
@@ -200,32 +202,59 @@ export function courses(includeArchived=false) {
   }
   return visible
 }
-async function base(t) {
-  if(!t.questionsFile)return []
-  if(!store.loading.has(t.id)) {
-    store.loading.set(t.id,Promise.all([json('/bank/'+t.questionsFile),json('/bank/'+t.solutionsFile)])
-      .then(([qs,sols])=>{
-        const keys=new Map(sols.solutions.map(s=>[s.questionId,s]))
-        return qs.questions.map(q=>({...mergeQuestion(q,keys.get(q.id)),testId:t.id,version:0}))
-      }).catch(e=>{store.loading.delete(t.id);throw e}))
+// Share in-flight downloads across views. A failed request must be retryable.
+function loadOnce(cache,key,load) {
+  if(!cache.has(key)){
+    const task=load().catch(err=>{
+      if(cache.get(key)===task)cache.delete(key)
+      throw err
+    })
+    cache.set(key,task)
   }
-  return store.loading.get(t.id)
+  return cache.get(key)
 }
-export async function questions(t, includeHidden=false, original=false) {
-  const source=await base(t)
-  if(original)return source
+function questionSource(t) {
+  if(!t.questionsFile)return []
+  return loadOnce(store.tests,t.questionsFile,async()=>{
+    const {questions}=await json('/bank/'+t.questionsFile)
+    if(!Array.isArray(questions))throw new Error('Invalid question file.')
+    return questions
+  })
+}
+function base(t) {
+  if(!t.questionsFile)return []
+  return loadOnce(store.loading,t.id,async()=>{
+    const [qs,sols]=await Promise.all([questionSource(t),json('/bank/'+t.solutionsFile)])
+    const keys=new Map(sols.solutions.map(s=>[s.questionId,s]))
+    return qs.map(q=>({...mergeQuestion(q,keys.get(q.id)),testId:t.id,version:0}))
+  })
+}
+function applyEdits(t,source,includeHidden=false) {
   const byId=new Map(source.map(q=>[q.id,q]))
   for(const r of all('question'))if(r.value.testId===t.id)byId.set(r.id,{...r.value,version:r.version})
   return [...byId.values()].filter(q=>includeHidden||!q.hidden)
 }
-export async function coursePool(course) {
-  const batches=await Promise.all(course.tests.map(t=>questions(t)))
+export async function questions(t, includeHidden=false, original=false) {
+  const source=await base(t)
+  return original?source:applyEdits(t,source,includeHidden)
+}
+async function collectCourse(course,load) {
+  const batches=await Promise.all(course.tests.map(t=>load(t)))
   const seen=new Set()
   return batches.flat().filter(q=>{
     const key=q.version?q.id:q.contentId||q.id
     if(seen.has(key))return false
     seen.add(key);return true
   })
+}
+export function coursePool(course) {
+  return collectCourse(course,questions)
+}
+// Analytics needs the same active questions as practice, without solutions.
+// Reapply edits on every visit, including for tests created by the user.
+export async function courseIndex(course) {
+  const pool=await collectCourse(course,async t=>applyEdits(t,await questionSource(t)))
+  return pool.map(({id,contentId,domain})=>({id,contentId,domain}))
 }
 export async function loadAttempt(a) {
   const course=courses(true).find(c=>c.id===a.courseId)
@@ -303,6 +332,7 @@ export function startImages() {
     return pending.get(path)
   }
   function release(img) {
+    delete img.dataset.waiting
     const entry=tracked.get(img)
     if(!entry)return
     observer?.unobserve(img)
@@ -331,6 +361,7 @@ export function startImages() {
       entry.url=URL.createObjectURL(blob)
       img.onerror=()=>fail(img)
       img.src=entry.url
+      delete img.dataset.waiting
     }catch{
       if(tracked.get(img)===entry)fail(img)
     }
@@ -349,6 +380,7 @@ export function startImages() {
     const path=img.dataset.privateImage
     try { imageUrl(path.startsWith('/bank/')?path.slice(6):path) }
     catch { return fail(img) }
+    img.dataset.waiting='true'
     tracked.set(img,{path})
     if(observer)observer.observe(img)
     else {queue.add(img);pump()}
