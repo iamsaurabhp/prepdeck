@@ -73,6 +73,10 @@ test('only the signed-in owner sees a protected first row, even before sending a
 
 test('archived assignments alone cannot enable saving access or trigger a sign-out', async t => {
   const {students} = await import('../web/students.js')
+  const { store } = await import('../web/data.js')
+  const previous = store.session
+  t.after(() => { store.session = previous })
+  store.session = { user:identity }
   const person = {id:'learner',username:'learner',active:true,enrolled:true,completed:0,courseIds:['alpha','archived']}
   t.mock.method(globalThis,'fetch',async (path,init)=>{
     assert.equal(path,'/api/students')
@@ -101,6 +105,49 @@ test('archived assignments alone cannot enable saving access or trigger a sign-o
   labels[1].input.checked=false
   form.oninput()
   assert.equal(submit.disabled,true)
+})
+
+test('typing a username and choosing a role leave the course filter and selections untouched', async t => {
+  const { students } = await import('../web/students.js')
+  const { store } = await import('../web/data.js')
+  const previous = store.session
+  t.after(() => { store.session = previous })
+  store.session = {user:identity}
+  t.mock.method(globalThis,'fetch',async () => Response.json({courses,students:[]}))
+  let scans = 0
+  const labels = courses.map(({id,title}) => ({
+    textContent:title,
+    querySelector:() => ({value:id, checked:id==='alpha'}),
+    set hidden(value) { scans++ },
+    get hidden() { return false }
+  }))
+  const fields = {
+    username:{name:'username',value:'learner',setCustomValidity(){}}, only:{checked:false},
+    accessRole:{name:'accessRole',value:'user'}, manageUsers:{}, editCourses:{}, viewResults:{}
+  }
+  const picker = {}, status = {}
+  const controls = {
+    '[type=search]':{value:''}, '.student-picker':picker, '[role=status]':status,
+    '#permission-toggle':{querySelector:()=>({})}
+  }
+  const form = {elements:fields,querySelectorAll:()=>labels,querySelector:s=>controls[s]||{focus(){}}}
+  const dialog = {querySelector:()=>form,addEventListener(){},setAttribute(){}}
+  const root = {}
+  await students(root,{modal:()=>dialog})
+  const create = {dataset:{student:'create'},closest:()=>null}
+  await root.onclick({target:{closest:()=>create}})
+  assert.equal(status.textContent,'1 of 2 selected')
+  const initial = scans
+  form.oninput({target:fields.username})
+  fields.accessRole.value = 'admin'
+  form.oninput({target:fields.accessRole})
+  fields.accessRole.onchange()
+  assert.ok(picker.hidden && fields.manageUsers.checked && fields.viewResults.checked)
+  fields.accessRole.value = 'user'
+  fields.accessRole.onchange()
+  assert.equal(picker.hidden,false)
+  assert.equal(status.textContent,'1 of 2 selected')
+  assert.equal(scans,initial)
 })
 
 function client(env, headers={}) {

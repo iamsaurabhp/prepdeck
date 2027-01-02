@@ -50,7 +50,7 @@ function setup(t) {
     const url = new URL(path, origin)
     const request = new Request(url, { method, headers:{ Origin:'https://reader.example', Authorization:'Bearer demo' } })
     return url.pathname.startsWith('/bank/') ? studentBank(request,env,url,profile,asset)
-      : studentShared(request,env,url,profile)
+      : studentShared(request,env,url,profile,() => api(new Request(origin + url.pathname),env,owner))
   }
   const put = async (kind,id,value,version=0,user=owner) => {
     const res = await api(new Request(origin+'/api/state/'+kind+'/'+id, {

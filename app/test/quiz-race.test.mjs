@@ -29,7 +29,7 @@ function harness(t){
     writes.push(record)
     return Response.json({record})
   })
-  store.session={local:true}
+  store.session={local:true,user:{id:'local',login:'Local learner'}}
   store.catalog={courses:[{id:'c',title:'Course',examCode:'EX',tests:[{id:'t',title:'Test'}]}]}
   const form={elements:{course:{},test:{},topic:{value:''},filter:{value:'all',options:[{value:'all'},{value:'saved'}]},size:{value:10},
     randomize:{checked:false},minutes:{value:0},pass:{value:75}},querySelector:()=>({})}

@@ -12,7 +12,7 @@ const expected = [
   'account.css', 'account.js', 'app.js', 'backup.js', 'bricolage-grotesque.woff2', 'client-config.js', 'data.js', 'dm-sans.woff2', 'engine.js', 'figtree.woff2', 'focus.css', 'geist.woff2',
   'hero.svg', 'icon-192.png', 'icon-512.png', 'index.html', 'insights.css', 'insights.js', 'manage.js',
   'manifest.webmanifest', 'mark.svg', 'newsreader.woff2', 'prepdeck.js', 'prepdeck_bg.wasm',
-  'quiz.js', 'results.css', 'students.css', 'students.js', 'style.css', 'sw.js', 'transport.js', 'ui.js',
+  'quiz.js', 'results.css', 'roles.js', 'students.css', 'students.js', 'style.css', 'sw.js', 'transport.js', 'ui.js',
 ]
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])
 
@@ -41,11 +41,13 @@ function fixture(t) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text)
   }
-  for (const f of ['assets', 'build-pages', 'local', 'db-backup', 'd1-local']) {
+  for (const f of ['assets', 'build-pages', 'local', 'db-backup', 'd1-local', 'config', 'configure-cloud']) {
     const path = 'scripts/' + f + '.mjs'
     mkdirSync(join(root, 'scripts'), { recursive: true })
     copyFileSync(join(import.meta.dirname, '..', path), join(root, path))
   }
+  write('src/bank-paths.js', readFileSync(join(import.meta.dirname, '../src/bank-paths.js')))
+  write('wrangler.jsonc', readFileSync(join(import.meta.dirname, '../wrangler.jsonc')))
   write('package.json', '{"type":"module"}')
   write('src/api.js', 'export function api(){ return Response.json({records:[]}) }')
   write('migrations/0001.sql', 'CREATE TABLE quiz (id TEXT PRIMARY KEY);')
@@ -59,10 +61,55 @@ function fixture(t) {
     '.local/results.sqlite', '.local/pages/preexisting.sqlite', '.local/pages/bank/secret.json',
   ]) write(name, 'private marker')
   const run = (script, ...args) => execFileSync(process.execPath, ['--no-warnings', 'scripts/' + script + '.mjs', ...args], {
+    env: { ...process.env, PREPDECK_D1_ID:undefined, PREPDECK_PUBLIC_ORIGIN:undefined, PREPDECK_BANK_DIR:undefined },
     cwd: root, timeout: 15000, windowsHide: true, stdio: 'pipe', encoding: 'utf8',
   })
   return { root, output, write, run, build: (...args) => run('build-pages', ...args) }
 }
+
+test('the private cloud config resolves paths without changing source or copying unrelated settings', t => {
+  const { root, write, run, output, build } = fixture(t)
+  const id = '01945678-1234-4567-89ab-0123456789ab'
+  const source = join(root, 'wrangler.jsonc')
+  const original = readFileSync(source, 'utf8')
+  const file = join(root, '.local', 'cloud', 'wrangler.jsonc')
+  assert.throws(() => run('configure-cloud'), /PREPDECK_D1_ID/)
+  write('.local/.env', 'PREPDECK_D1_ID=invalid\n')
+  assert.throws(() => run('configure-cloud'), /PREPDECK_D1_ID/)
+  write('.local/.env', [
+    'PREPDECK_D1_ID=' + id,
+    'PREPDECK_PUBLIC_ORIGIN=https://example.org',
+    'PREPDECK_BANK_DIR="private marker"',
+    'UNRELATED_SETTING="private marker"'
+  ].join('\n'))
+  const log = run('configure-cloud')
+  const generated = readFileSync(file, 'utf8')
+  const config = JSON.parse(generated)
+  assert.equal(config.d1_databases[0].database_id, id)
+  assert.equal(config.assets.run_worker_first, true)
+  assert.equal(join(dirname(file), config.main), join(root,'src','worker.js'))
+  assert.equal(join(dirname(file), config.assets.directory), join(root,'dist'))
+  assert.equal(join(dirname(file), config.d1_databases[0].migrations_dir), join(root,'migrations'))
+  assert.equal(readFileSync(source, 'utf8'), original)
+  assert(!generated.includes('private marker') && !log.includes(id))
+  build()
+  for (const name of expected) {
+    const bytes = readFileSync(join(output, name))
+    assert.ok(!bytes.includes('private marker') && !bytes.includes(id))
+  }
+  const launcher = () => readFileSync(join(output,'client-config.js'), 'utf8')
+  assert.match(launcher(), /https:\/\/example\.org/)
+  build('--api','https://override.example.org')
+  assert.match(launcher(), /https:\/\/override\.example\.org/)
+  build('--demo')
+  assert.doesNotMatch(launcher(), /example\.org/)
+})
+
+test('the public origin from local settings receives the same validation as the CLI', t => {
+  const { build, write } = fixture(t)
+  write('.local/.env', 'PREPDECK_PUBLIC_ORIGIN=https://example.org/private\n')
+  assert.throws(() => build(), /HTTPS origin/)
+})
 
 test('Pages uses a fixed, integrity-checked launcher without credentials or direct data access', t => {
   const { output, build, write } = fixture(t)

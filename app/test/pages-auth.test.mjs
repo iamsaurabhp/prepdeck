@@ -124,6 +124,21 @@ test('Pages is disabled by default, rejects other origins, and preflights only a
   assert.match(wasm.headers.get('Content-Security-Policy'),/'wasm-unsafe-eval'/)
 })
 
+test('direct-only bindings accept booleans and strings and fail closed on invalid values', async t => {
+  const env = setup(t)
+  for (const value of [true, 'true', null, 0, 1, '', '0', 'off', 'false ', ['false'], {}]) {
+    const locked = { ...env, PREPDECK_DIRECT_ONLY:value }
+    const response = await page(locked,'/api/session')
+    assert.equal(response.status,403)
+    assert.equal(response.headers.has('Access-Control-Allow-Origin'),false)
+    assert.equal((await run(locked,'/auth/login?pages=1&challenge='+bytes())).status,400)
+    assert.equal((await run(locked,'/api/session')).status,200)
+  }
+  for (const value of [undefined, false, 'false']) {
+    cors(await page({ ...env, PREPDECK_DIRECT_ONLY:value },'/api/session'),200)
+  }
+})
+
 test('login validates a single S256 challenge and only redirects to the bound Pages destination', async t => {
   const env=setup(t,9999)
   for(const query of ['pages=1','pages=1&challenge=x','pages=1&challenge='+bytes()+'&challenge='+bytes()]){
@@ -193,7 +208,13 @@ test('authenticated Pages reads bank assets, writes API state, and can inspect e
   cors(asset,200)
   assert.equal(await asset.text(),file)
   cors(await page(env,'/bank/catalog.json',token),200)
-  cors(await page(env,'/bank/bank.sqlite',token),404)
+  for (const path of ['questions/course-1/01.json','solutions/course-1/100.json']) {
+    cors(await page(env,'/bank/'+path,token),200)
+  }
+  for (const path of ['bank.sqlite','grading/course-1.json','access/aa.json','questions/course-1/1.json',
+      'questions/course-1/other/01.json','images/short.png','images/'+'a'.repeat(64)+'.svg']) {
+    cors(await page(env,'/bank/'+path,token),404)
+  }
   cors(await page(env,'/api/state',token,{method:'POST'}),405)
   const write={method:'PUT',headers,body:JSON.stringify({version:0,value:{title:'Quiz'}})}
   const path='/api/state/attempt/mock'
