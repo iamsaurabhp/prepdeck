@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { config } from './config.mjs';
 import { pages, publicAssets, regular, web } from './assets.mjs';
 
 function apiOrigin(input) {
@@ -18,10 +19,12 @@ function apiOrigin(input) {
   return url.origin;
 }
 const { values } = parseArgs({ options: { api: { type: 'string' }, demo: { type: 'boolean' } } });
-if (Boolean(values.demo) === (values.api !== undefined)) {
-  throw new Error('Supply --api with the HTTPS origin of your private Worker, or --demo for local preview.');
+// A local preview never inherits the production launcher destination.
+const target = values.api ?? (values.demo ? undefined : config.origin);
+if (Boolean(values.demo) === (target !== undefined)) {
+  throw new Error('Supply --api or set PREPDECK_PUBLIC_ORIGIN with the HTTPS origin of your private Worker, or --demo for local preview.');
 }
-const origin = values.demo ? '' : apiOrigin(values.api);
+const origin = values.demo ? '' : apiOrigin(target);
 // Pages projects on the same hostname share an origin. Never handle a
 // password, OAuth ticket, invitation, or progress data on the public site.
 function launcher(target) {
