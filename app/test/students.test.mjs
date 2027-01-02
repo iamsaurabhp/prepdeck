@@ -147,7 +147,7 @@ async function enroll(ctx, username, courseIds=[]) {
   return {student,id:user.id,...data}
 }
 
-test('only the owner can create students, including from the configured Pages frontend', async t => {
+test('the owner can manage invitations from Pages while signed-out requests are denied', async t => {
   const {env,guest,owner} = await setup(t)
   await expect(guest.send(rosterPath),401)
   await expect(guest.change(create('jess')),401)
@@ -323,4 +323,161 @@ test('student sign-in is rate limited independently per username and the counter
   clock.mock.mockImplementation(()=>now+300001)
   const signedIn = await signed(env,guest.login('alice',a.proof))
   assert.equal((await signedIn.get('/api/session')).user.id,a.id)
+})
+
+async function enrollAs(ctx, username, access, courseIds=[]) {
+  const {token} = await invitation(ctx.owner,{...create(username,courseIds),access})
+  const data = secrets()
+  const account = await signed(ctx.env,ctx.guest.accept(token,data))
+  const {user} = await account.get('/api/session')
+  assert.equal(user.role,'student')
+  assert.equal(user.access.role,access.role)
+  assert.ok(!Object.hasOwn(user,'revision'))
+  return {account,id:user.id,access:user.access,...data}
+}
+
+test('only the owner can delegate roles, change grants, or reset elevated accounts', async t => {
+  const ctx = await setup(t)
+  const {owner,env,guest} = ctx
+  const regular = await enroll(ctx,'learner',['alpha'])
+  const manager = await enrollAs(ctx,'mentor',{role:'admin'})
+  const editor = await enrollAs(ctx,'author',{role:'editor'})
+  assert.deepEqual(manager.access.permissions,{manageUsers:true,editCourses:true,viewResults:true})
+  assert.deepEqual(editor.access.permissions,{manageUsers:false,editCourses:true,viewResults:false})
+  await expect(editor.account.send(rosterPath),403)
+  await expect(manager.account.send('/api/admin','PUT',{username:'other',...secrets()}),403)
+  const list = await manager.account.roster()
+  assert.deepEqual(list.students.map(s=>s.id),[regular.id])
+  assert.deepEqual(list.courses.map(c=>c.id),['alpha','beta'])
+  assert.deepEqual(list.students[0].results,[])
+  for (const id of [manager.id,editor.id]) {
+    for (const body of [{action:'status',active:false},{action:'invite'},{action:'access',courseIds:[]}]) {
+      await expect(manager.account.change({id,...body}),403)
+    }
+  }
+  await expect(manager.account.change({...create('staff'),access:{role:'admin'}}),403)
+  await expect(manager.account.change({action:'access',id:regular.id,courseIds:[],access:{role:'editor'}}),403)
+  await expect(manager.account.change({action:'access',id:regular.id,courseIds:['beta']}),200)
+  await expect(regular.student.send('/api/state'),401)
+  const user = await signed(env,guest.login('learner',regular.proof))
+  assert.deepEqual((await user.get('/api/session')).user.courseIds,['beta'])
+  await expect(owner.change({action:'access',id:regular.id,access:{role:'admin'}}),200)
+  await expect(user.send('/api/state'),401)
+  const promoted = await signed(env,guest.login('learner',regular.proof))
+  assert.deepEqual((await promoted.get('/api/session')).user.access,manager.access)
+  await expect(promoted.send(rosterPath),200)
+  await expect(owner.change({action:'access',id:regular.id,access:{role:'user'}}),200)
+  await expect(promoted.send(rosterPath),401)
+  const demoted = await signed(env,guest.login('learner',regular.proof))
+  await expect(demoted.send(rosterPath),403)
+  assert.deepEqual((await demoted.get('/api/session')).user.courseIds,['beta'])
+})
+
+test('a manager with limited courses cannot assign, reset or suspend outside their scope, or see scores', async t => {
+  const ctx = await setup(t)
+  const local = await enroll(ctx,'local',['alpha'])
+  const wider = await enroll(ctx,'wider',['alpha','beta'])
+  const manager = await enrollAs(ctx,'helper',{role:'user',permissions:{manageUsers:true}},['alpha'])
+  const {account} = manager
+  const roster = await account.roster()
+  assert.deepEqual(roster.courses.map(c=>c.id),['alpha'])
+  assert.deepEqual(roster.students.map(s=>s.id),[local.id])
+  for (const name of ['accuracy','completed','lastActive','results']) assert.ok(!(name in roster.students[0]))
+  await expect(account.change(create('other',['beta'])),403)
+  await expect(account.change({id:local.id,action:'access',courseIds:['alpha','beta']}),403)
+  for (const body of [{action:'status',active:false},{action:'invite'},{action:'access',courseIds:[]}]) {
+    await expect(account.change({id:wider.id,...body}),403)
+  }
+  await expect(wider.student.send('/api/state'),200)
+  await expect(account.change({id:local.id,action:'status',active:false}),200)
+  await expect(local.student.send('/api/state'),401)
+  await expect(account.change({id:local.id,action:'status',active:true}),200)
+  await invitation(account,{action:'invite',id:local.id})
+  await invitation(account,create('newbie',['alpha']))
+  assert.deepEqual((await account.roster()).students.map(s=>s.username),['local','newbie'])
+})
+
+test('results permission alone exposes summaries, not course grants, credentials, or writes', async t => {
+  const ctx = await setup(t)
+  const regular = await enroll(ctx,'learner',['alpha'])
+  const viewer = await enrollAs(ctx,'coach',{role:'user',permissions:{viewResults:true}})
+  await enrollAs(ctx,'staff',{role:'editor'})
+  const a = newAttempt({mode:'practice',title:'My test',courseId:'alpha',examCode:'ALPHA',
+    testId:'alpha-01',minutes:0,pass:75,questions:[question]})
+  a.answers[question.id]=['A']
+  a.updatedAt=a.finishedAt=Date.now()
+  a.score=score([question],a.answers)
+  await expect(regular.student.send('/api/state/attempt/'+a.id,'PUT',{version:0,value:a}),200)
+  const roster = await viewer.account.roster()
+  assert.deepEqual(roster.courses,[])
+  assert.deepEqual(roster.students.map(s=>s.id),[regular.id])
+  const row = roster.students[0]
+  assert.equal(row.accuracy,100)
+  assert.equal(row.results[0].correct,1)
+  for (const key of ['inviteExpiresAt','courseIds','delegatedCredential','answers','access']) assert.ok(!(key in row))
+  await expect(viewer.account.change({action:'invite',id:regular.id}),403)
+  await expect(viewer.account.change(create('extra')),403)
+})
+
+test('promotion replaces pending invitations and delegated credentials, preserving account data', async t => {
+  const ctx = await setup(t)
+  const {env,owner,guest} = ctx
+  const {account} = await enrollAs(ctx,'helper',{role:'admin'})
+  const pending = await invitation(account,create('pending'))
+  const granted = await invitation(account,create('granted',['alpha']))
+  const user = await signed(env,guest.accept(granted.token,secrets()))
+  await expect(user.send(statePath,'PUT',preference('dark')),200)
+  const rows = (await owner.roster()).students.filter(r=>r.delegatedCredential)
+  assert.equal(rows.length,2)
+  for (const {id} of rows) {
+    const next = await invitation(owner,{action:'access',id,access:{role:'editor'}})
+    const editor = await signed(env,guest.accept(next.token,secrets()))
+    assert.equal((await editor.get('/api/session')).user.access.role,'editor')
+    await expect(account.change({action:'invite',id}),403)
+  }
+  await expect(guest.accept(pending.token,secrets()),410)
+  await expect(user.send('/api/state'),401)
+  const grantedRow = (await owner.roster()).students.find(r=>r.username==='granted')
+  assert.ok(!grantedRow.delegatedCredential)
+  const saved = await env.DB.prepare("SELECT payload FROM app_records WHERE user_id=? AND kind='settings'").bind(grantedRow.id).first()
+  assert.equal(JSON.parse(saved.payload).theme,'dark')
+})
+
+test('invalid policies never change identities, current sign-ins or valid pending links', async t => {
+  const ctx = await setup(t)
+  const {owner,guest} = ctx
+  const regular = await enroll(ctx,'learner',['alpha'])
+  for (const access of [null,{},[],{role:'owner'},{role:'user',extra:true},{role:'editor',permissions:null},
+    {role:'admin',permissions:{owner:true}},{role:'editor',permissions:{editCourses:1}}]) {
+    await expect(owner.change({action:'access',id:regular.id,access}),400)
+    await expect(owner.change({...create('bad'),access}),400)
+  }
+  await expect(regular.student.send('/api/state'),200)
+  const pending = await invitation(owner,create('pending'))
+  const {id} = (await owner.roster()).students.find(s=>s.username==='pending')
+  await expect(owner.change({id,action:'access',courseIds:['beta']}),200)
+  await expect(guest.inspect(pending.token),200)
+  const replacement = await invitation(owner,{id,action:'access',access:{role:'admin'}})
+  await expect(guest.inspect(pending.token),410)
+  await expect(guest.inspect(replacement.token),200)
+})
+
+test('a concurrent demotion prevents a management write already in progress', async t => {
+  const ctx = await setup(t)
+  const {owner,env} = ctx
+  const {account,id} = await enrollAs(ctx,'mentor',{role:'admin'})
+  const original = env.ASSETS.fetch
+  let demoted = false
+  // Swap the asset binding to force an uncached catalog read after authentication.
+  env.ASSETS = { async fetch(req) {
+    if (!demoted) {
+      demoted = true
+      await expect(owner.change({action:'access',id,access:{role:'user'}}),200)
+    }
+    return original(req)
+  } }
+  await expect(account.change(create('extra',['alpha'])),409)
+  assert.equal(demoted,true)
+  assert.deepEqual((await owner.roster()).students.map(s=>s.username),['mentor'])
+  await expect(account.send(rosterPath),401)
 })

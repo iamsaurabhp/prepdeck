@@ -146,7 +146,7 @@ test('invalid links, expired links and rate limits never disclose a raw server e
   reply(() => Response.json({error:token}, {status:429}))
   await assert.rejects(client.studentSignIn('learner', random()), /Too many requests/)
   reply(() => Response.json({error:token}, {status:401}))
-  await assert.rejects(client.studentSignIn('learner', random()), /Check your student username/)
+  await assert.rejects(client.studentSignIn('learner', random()), /Check your username/)
   assert.deepEqual(redirects, [])
 })
 
@@ -187,7 +187,7 @@ async function entryScreen(t, href = worker) {
     fields:form.elements, submit:() => form.onsubmit({preventDefault(){}}) }
 }
 
-test('direct Student tab is independent of admin setup and stale session flags', async t => {
+test('direct User tab is independent of owner setup and stale session flags', async t => {
   const h = await entryScreen(t, worker + '#student')
   h.reply(path => {
     assert.equal(path, '/api/admin')
@@ -198,7 +198,7 @@ test('direct Student tab is independent of admin setup and stale session flags',
   assert.equal(h.calls.length, 0)
   assert.equal(h.student['aria-pressed'], 'true')
   assert.equal(h.owner.hidden, true)
-  assert.match(h.part.innerHTML, /Student sign-in/)
+  assert.match(h.part.innerHTML, /User sign-in/)
   await h.admin.onclick()
   assert.equal(h.admin['aria-pressed'], 'true')
   assert.equal(h.owner.hidden, false)
@@ -213,13 +213,13 @@ test('direct Student tab is independent of admin setup and stale session flags',
   h.fields.username.value = 'reader'
   h.fields.password.value = random()
   await h.submit()
-  assert.match(h.status.textContent, /student username/)
+  assert.match(h.status.textContent, /username/)
   assert.equal(h.fields.password.value, '')
   assert.equal(h.admin.disabled, false)
   assert.deepEqual(h.redirects, [])
 })
 
-test('Pages opens admin sign-in by default and redirects students to the trusted Worker', async t => {
+test('Pages opens owner sign-in by default and redirects users to the trusted Worker', async t => {
   const h = await entryScreen(t, pages)
   h.browser.PREPDECK_API = worker
   Object.defineProperty(h.browser, 'sessionStorage', {value:globalThis.sessionStorage})
@@ -230,7 +230,7 @@ test('Pages opens admin sign-in by default and redirects students to the trusted
   await h.account.loginScreen(h.root, true, '')
   assert.equal(h.admin['aria-pressed'], 'true')
   assert.equal(h.owner.hidden, false)
-  assert.match(h.part.innerHTML, /Admin sign-in/)
+  assert.match(h.part.innerHTML, /Owner sign-in/)
   await h.student.onclick()
   assert.equal(h.owner.hidden, true)
   assert.ok(h.part.innerHTML.includes('href="' + worker + '#student"'))
