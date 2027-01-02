@@ -23,6 +23,54 @@ const preference = theme => ({ version:0, value:{ theme, size:10, favorite:'' } 
 const rosterPath = '/api/students'
 const create = (username, courseIds=[]) => ({ action:'create', username, courseIds })
 
+test('only the signed-in owner sees a protected first row, even before sending any invites', async t => {
+  const { students } = await import('../web/students.js')
+  const { store } = await import('../web/data.js')
+  const previous = store.session
+  t.after(() => { store.session = previous })
+  const root = {}, list = []
+  t.mock.method(globalThis, 'fetch', async (path,init) => {
+    assert.equal(path,rosterPath)
+    assert.equal(init.method,undefined)
+    return Response.json({ courses, students:list })
+  })
+  async function render(user) {
+    store.session = { user }
+    await students(root,{})
+    return root.innerHTML.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) || []
+  }
+  const owner = { ...identity, login:'teacher<team>&' }
+  const initial = await render(owner)
+  assert.equal(initial.length,1)
+  assert.match(initial[0],/class="student-row owner-row"/)
+  assert.match(initial[0],/teacher&lt;team&gt;&amp;/)
+  assert.match(initial[0],/Owner \(You\)/)
+  assert.match(initial[0],/Protected/)
+  assert.doesNotMatch(initial[0],/data-index|data-student|<button\b|teacher<team>/)
+  assert.doesNotMatch(root.innerHTML,/No users yet/)
+  assert.match(root.innerHTML,/User list<\/h2>\s*<span[^>]*>1<\/span>/)
+  assert.match(root.innerHTML,/1 active · 0 pending/)
+
+  list.push({id:'learner',username:'learner',active:true,enrolled:true,courseIds:[],results:[]},
+    {id:'pending',username:'pending',active:true,enrolled:false,courseIds:[],inviteExpiresAt:Date.now()+60000})
+  const rows = await render(owner)
+  assert.equal(rows.length,3)
+  assert.match(rows[0],/owner-row/)
+  assert.match(rows[1],/data-index="0"[\s\S]*learner/)
+  assert.match(rows[2],/data-index="1"[\s\S]*pending/)
+  assert.match(root.innerHTML,/User list<\/h2>\s*<span[^>]*>3<\/span>/)
+  assert.match(root.innerHTML,/2 active · 1 pending/)
+
+  for (const manageUsers of [true,false]) {
+    const access = {role:manageUsers?'admin':'user',permissions:{manageUsers,editCourses:manageUsers,viewResults:true}}
+    const delegated = await render({id:'staff',login:'staff',role:'student',access})
+    assert.equal(delegated.length,2)
+    assert.match(root.innerHTML,/User list<\/h2>\s*<span[^>]*>2<\/span>/)
+    assert.match(root.innerHTML,/1 active/)
+    assert.doesNotMatch(root.innerHTML,/owner-row|Owner \(You\)|Protected|teacher/)
+  }
+})
+
 test('archived assignments alone cannot enable saving access or trigger a sign-out', async t => {
   const {students} = await import('../web/students.js')
   const person = {id:'learner',username:'learner',active:true,enrolled:true,completed:0,courseIds:['alpha','archived']}
@@ -160,6 +208,9 @@ test('the owner can manage invitations from Pages while signed-out requests are 
   const initial = await teacher.roster()
   assert.deepEqual(initial.students,[])
   assert.deepEqual(initial.courses.map(c => c.id),['alpha','beta'])
+  for (const body of [{action:'access',access:{role:'user'}},{action:'invite'},{action:'status',active:false}]) {
+    await expect(teacher.change({...body,id:identity.id}),400)
+  }
   for (const body of [create('adMin'),create('ab'),create('jess',['other']),create('jess',['alpha','alpha'])]) {
     await expect(teacher.change(body),400)
   }
@@ -350,6 +401,8 @@ test('only the owner can delegate roles, change grants, or reset elevated accoun
   assert.deepEqual(list.students.map(s=>s.id),[regular.id])
   assert.deepEqual(list.courses.map(c=>c.id),['alpha','beta'])
   assert.deepEqual(list.students[0].results,[])
+  assert.ok(!JSON.stringify(list).includes(identity.login))
+  await expect(manager.account.change({action:'status',id:identity.id,active:false}),400)
   for (const id of [manager.id,editor.id]) {
     for (const body of [{action:'status',active:false},{action:'invite'},{action:'access',courseIds:[]}]) {
       await expect(manager.account.change({id,...body}),403)
@@ -411,6 +464,7 @@ test('results permission alone exposes summaries, not course grants, credentials
   const roster = await viewer.account.roster()
   assert.deepEqual(roster.courses,[])
   assert.deepEqual(roster.students.map(s=>s.id),[regular.id])
+  assert.ok(!JSON.stringify(roster).includes(identity.login))
   const row = roster.students[0]
   assert.equal(row.accuracy,100)
   assert.equal(row.results[0].correct,1)
