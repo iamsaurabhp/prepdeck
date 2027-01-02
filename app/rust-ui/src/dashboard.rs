@@ -1,9 +1,9 @@
 use crate::icons::icon;
 use leptos::prelude::*;
 use serde::Deserialize;
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct Course {
     id: String,
     code: String,
@@ -44,7 +44,8 @@ impl Resume {
 pub struct Dashboard {
     #[serde(default)]
     student: bool,
-    courses: Vec<Course>,
+    #[serde(deserialize_with = "read_courses")]
+    courses: Arc<[IndexedCourse]>,
     favorite: String,
     practice_size: u32,
     resume: Option<Resume>,
@@ -74,12 +75,35 @@ fn stat(glyph: &'static str, name: &'static str, value: String) -> impl IntoView
 }
 
 fn track(c: &Course) -> &'static str {
-    if c.code.starts_with("GCP-") { "Google Cloud" }
-    else if c.code.starts_with("K8S-") || matches!(c.code.as_str(),"CKA"|"CKS"|"KCNA"|"KCSA"|"CKAD") { "Kubernetes" }
-    else if c.code.starts_with("CC") && c.title.contains("Claude") { "Claude" }
-    else if c.title.contains("AWS") || matches!(c.code.split('-').next().unwrap_or_default(),
-        "AIB"|"AIP"|"CLF"|"SAA"|"SAP"|"AIF"|"DEA"|"DOP"|"DVA"|"MLA"|"SCS"|"SOA") { "AWS" }
-    else { "Other" }
+    if c.code.starts_with("GCP-") {
+        "Google Cloud"
+    } else if c.code.starts_with("K8S-")
+        || matches!(c.code.as_str(), "CKA" | "CKS" | "KCNA" | "KCSA" | "CKAD")
+    {
+        "Kubernetes"
+    } else if c.code.starts_with("CC") && c.title.contains("Claude") {
+        "Claude"
+    } else if c.title.contains("AWS")
+        || matches!(
+            c.code.split('-').next().unwrap_or_default(),
+            "AIB"
+                | "AIP"
+                | "CLF"
+                | "SAA"
+                | "SAP"
+                | "AIF"
+                | "DEA"
+                | "DOP"
+                | "DVA"
+                | "MLA"
+                | "SCS"
+                | "SOA"
+        )
+    {
+        "AWS"
+    } else {
+        "Other"
+    }
 }
 
 // The library is immutable until the next dashboard snapshot. Classify each
@@ -90,11 +114,26 @@ struct IndexedCourse {
     search: String,
 }
 
+// Leptos clones the view model when a signal is read. Share the immutable
+// search index between the model and its views instead of copying each title,
+// code and instructor. Replacing the dashboard releases the previous index.
+fn read_courses<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Arc<[IndexedCourse]>, D::Error> {
+    let courses = Vec::<Course>::deserialize(input)?;
+    Ok(courses.into_iter().map(IndexedCourse::new).collect())
+}
+
 impl IndexedCourse {
     fn new(course: Course) -> Self {
         let group = track(&course);
-        let search = format!("{} {} {}", course.title, course.code, course.instructor).to_lowercase();
-        Self { course, group, search }
+        let search =
+            format!("{} {} {}", course.title, course.code, course.instructor).to_lowercase();
+        Self {
+            course,
+            group,
+            search,
+        }
     }
 }
 
@@ -120,7 +159,13 @@ impl LibraryState {
 }
 
 fn page_size() -> usize {
-    if window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.) <= 1020. {
+    if window()
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.)
+        <= 1020.
+    {
         6
     } else {
         12
@@ -132,7 +177,10 @@ fn result_page(offset: usize, matches: usize, size: usize) -> usize {
 }
 
 fn totals(index: &[IndexedCourse], ids: &[usize]) -> (usize, u64) {
-    (ids.len(), ids.iter().map(|&i| u64::from(index[i].course.count)).sum())
+    (
+        ids.len(),
+        ids.iter().map(|&i| u64::from(index[i].course.count)).sum(),
+    )
 }
 
 fn ordered_ids(index: &[IndexedCourse], order: &str) -> Vec<usize> {
@@ -156,11 +204,14 @@ fn matching_ids(index: &[IndexedCourse], ids: &[usize], group: &str, query: &str
     if group == "All" && words.is_empty() {
         return ids.to_vec();
     }
-    ids.iter().copied().filter(|&i| {
-        let entry = &index[i];
-        (group == "All" || entry.group == group)
-            && words.iter().all(|&word| entry.search.contains(word))
-    }).collect()
+    ids.iter()
+        .copied()
+        .filter(|&i| {
+            let entry = &index[i];
+            (group == "All" || entry.group == group)
+                && words.iter().all(|&word| entry.search.contains(word))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -168,10 +219,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cloned_dashboard_reuses_the_index_across_views() {
+        let model: Dashboard = serde_json::from_str(
+            r#"{
+            "courses":[{"id":"c1","code":"CKA","title":"Practice","instructor":"Ana",
+            "count":20,"tests":1,"seen":0,"last":0}],"favorite":"c1","practice_size":10,
+            "resume":null,"completed":0,"correct":0,"answered":0
+        }"#,
+        )
+        .unwrap();
+        let view = model.clone();
+        assert!(Arc::ptr_eq(&model.courses, &view.courses));
+        assert_eq!(matching_ids(&view.courses, &[0], "All", "ana"), [0]);
+    }
+
+    #[test]
     fn resume_progress_accepts_legacy_and_paused_sessions() {
         let mut a: Resume = serde_json::from_str(
-            r#"{"id":"x","title":"Mock","code":"KCNA","answered":3,"total":64}"#
-        ).unwrap();
+            r#"{"id":"x","title":"Mock","code":"KCNA","answered":3,"total":64}"#,
+        )
+        .unwrap();
         assert!(!a.paused);
         assert_eq!(a.progress(), "3 of 64 answered");
         a.paused = true;
@@ -183,35 +250,61 @@ mod tests {
 
     #[test]
     fn quick_options_distinguish_matching_codes_and_respect_the_available_count() {
-        let row = |title: &str,count| IndexedCourse::new(Course {
-            id:title.into(), code:"CKA".into(), title:title.into(), instructor:"Ana".into(),
-            count, tests:1, seen:0, last:0, latest:None,
-        });
-        let rows = [row("Exam",36),row("Lab",2),row("Empty",0)];
+        let row = |title: &str, count| {
+            IndexedCourse::new(Course {
+                id: title.into(),
+                code: "CKA".into(),
+                title: title.into(),
+                instructor: "Ana".into(),
+                count,
+                tests: 1,
+                seen: 0,
+                last: 0,
+                latest: None,
+            })
+        };
+        let rows = [row("Exam", 36), row("Lab", 2), row("Empty", 0)];
         let options = quick_options(&rows, 5);
         assert_eq!(options[0].1, "CKA · Ana · Exam");
         assert_eq!(options[1].1, "CKA · Ana · Lab");
-        assert_eq!(options.iter().map(|c|c.2).collect::<Vec<_>>(), [5,2,0]);
+        assert_eq!(options.iter().map(|c| c.2).collect::<Vec<_>>(), [5, 2, 0]);
     }
 
     #[test]
     fn searching_preserves_original_ids_and_stable_sort_order() {
-        let row = |code: &str, title: &str, last| IndexedCourse::new(Course {
-            id: code.into(), code: code.into(), title: title.into(), instructor: "Ana Gómez".into(),
-            count: 1, tests: 1, seen: 0, last, latest: None,
-        });
+        let row = |code: &str, title: &str, last| {
+            IndexedCourse::new(Course {
+                id: code.into(),
+                code: code.into(),
+                title: title.into(),
+                instructor: "Ana Gómez".into(),
+                count: 1,
+                tests: 1,
+                seen: 0,
+                last,
+                latest: None,
+            })
+        };
         let rows = [
-            row("SAA-C03", "Systems", 10), row("CKA", "Admin", 0),
-            row("SAP-C02", "SYSTEMS", 20), row("DVA-C02", "Applications", 20),
+            row("SAA-C03", "Systems", 10),
+            row("CKA", "Admin", 0),
+            row("SAP-C02", "SYSTEMS", 20),
+            row("DVA-C02", "Applications", 20),
         ];
         assert_eq!(ordered_ids(&rows, "name"), [1, 3, 0, 2]);
         assert_eq!(ordered_ids(&rows, "started"), [2, 3, 0]);
         assert_eq!(ordered_ids(&rows, "new"), [1]);
         let recent = ordered_ids(&rows, "recent");
         assert_eq!(matching_ids(&rows, &recent, "All", ""), [2, 3, 0, 1]);
-        assert_eq!(matching_ids(&rows, &recent, "AWS", "gómez  sa system"), [2, 0]);
+        assert_eq!(
+            matching_ids(&rows, &recent, "AWS", "gómez  sa system"),
+            [2, 0]
+        );
         assert!(matching_ids(&rows, &recent, "Kubernetes", "system").is_empty());
-        assert_eq!(totals(&rows, &matching_ids(&rows, &recent, "AWS", "system")), (2, 2));
+        assert_eq!(
+            totals(&rows, &matching_ids(&rows, &recent, "AWS", "system")),
+            (2, 2)
+        );
         assert_eq!(totals(&rows, &[]), (0, 0));
     }
 
@@ -227,11 +320,11 @@ mod tests {
 fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
     let c = &entry.course;
     let (class, word) = match entry.group {
-        "Google Cloud" => ("gcloud","GCP"),
-        "Kubernetes" => ("kube","K8s"),
-        "Claude" => ("claude","✳"),
-        "AWS" => ("aws","AWS"),
-        _ => ("custom",""),
+        "Google Cloud" => ("gcloud", "GCP"),
+        "Kubernetes" => ("kube", "K8s"),
+        "Claude" => ("claude", "✳"),
+        "AWS" => ("aws", "AWS"),
+        _ => ("custom", ""),
     };
     let title = c
         .title
@@ -251,8 +344,10 @@ fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
     } else {
         (format!("{pc}%"), pc)
     };
-    let state = c.latest.map(|s|format!("Last score {s}%"))
-        .or_else(|| (c.last>0).then(|| "In progress".to_owned()));
+    let state = c
+        .latest
+        .map(|s| format!("Last score {s}%"))
+        .or_else(|| (c.last > 0).then(|| "In progress".to_owned()));
     view! {
         <article class="course-line">
           <span class=format!("book-cover {class}") aria-hidden="true"><span>{word}{word.is_empty().then(||icon("book"))}</span></span>
@@ -278,22 +373,31 @@ fn card(entry: &IndexedCourse) -> impl IntoView + use<> {
 
 fn quick_options(index: &[IndexedCourse], size: u32) -> Vec<(String, String, u32)> {
     let mut codes = HashMap::new();
-    for row in index.iter().filter(|row|row.course.count > 0) {
+    for row in index.iter().filter(|row| row.course.count > 0) {
         *codes.entry(&row.course.code).or_insert(0u32) += 1;
     }
     let mut labels = HashMap::new();
-    let mut options: Vec<_> = index.iter().map(|row| {
-        let c = &row.course;
-        let label = if c.count > 0 && codes[&c.code] > 1 && !c.instructor.is_empty() {
-            format!("{} · {}", c.code, c.instructor.split(" and ").next().unwrap_or_default())
-        } else if c.count > 0 && codes[&c.code] > 1 {
-            format!("{} · {}", c.code, c.title)
-        } else {
-            c.code.clone()
-        };
-        if c.count > 0 { *labels.entry(label.clone()).or_insert(0u32) += 1; }
-        (c.id.clone(), label, c.count.min(size))
-    }).collect();
+    let mut options: Vec<_> = index
+        .iter()
+        .map(|row| {
+            let c = &row.course;
+            let label = if c.count > 0 && codes[&c.code] > 1 && !c.instructor.is_empty() {
+                format!(
+                    "{} · {}",
+                    c.code,
+                    c.instructor.split(" and ").next().unwrap_or_default()
+                )
+            } else if c.count > 0 && codes[&c.code] > 1 {
+                format!("{} · {}", c.code, c.title)
+            } else {
+                c.code.clone()
+            };
+            if c.count > 0 {
+                *labels.entry(label.clone()).or_insert(0u32) += 1;
+            }
+            (c.id.clone(), label, c.count.min(size))
+        })
+        .collect();
     for (row, (_, label, count)) in index.iter().zip(&mut options) {
         if *count > 0 && labels[label] > 1 {
             label.push_str(" · ");
@@ -303,7 +407,11 @@ fn quick_options(index: &[IndexedCourse], size: u32) -> Vec<(String, String, u32
     options
 }
 
-fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtered: Memo<Vec<usize>>) -> impl IntoView {
+fn study_action(
+    data: Dashboard,
+    index: StoredValue<Arc<[IndexedCourse]>>,
+    filtered: Memo<Vec<usize>>,
+) -> impl IntoView {
     let body = if let Some(a) = data.resume {
         let progress = a.progress();
         view!{
@@ -324,13 +432,13 @@ fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtere
               <button class="btn primary" data-action="resume" aria-label="Resume session" data-id=a.id>"Resume "{icon("arrow")}</button>
             </div>
         }.into_any()
-    } else if index.with_value(|rows|rows.iter().any(|row|row.course.count>0)) {
-        let options = index.with_value(|rows|quick_options(rows, data.practice_size));
-        let sizes: HashMap<_,_> = options.iter().map(|(id,_,count)|(id.clone(),*count)).collect();
-        let sizes = StoredValue::new(sizes);
+    } else if index.with_value(|rows| rows.iter().any(|row| row.course.count > 0)) {
+        let practice_size = data.practice_size;
+        let options = index.with_value(|rows| quick_options(rows, practice_size));
         let selected = RwSignal::new(data.favorite);
         // Rebuild only on a change of matching courses, never on pagination or a manual selection.
-        let controls = move || filtered.with(|ids| {
+        let controls = move || {
+            filtered.with(|ids| {
             let mut ready = ids.iter().map(|&i| &options[i]).filter(|(_,_,count)| *count > 0);
             let Some(first) = ready.clone().next() else {
                 return view! {<p class="muted">"No practice questions match these filters."</p>}.into_any();
@@ -348,15 +456,21 @@ fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtere
               <div class="session-controls">
                 <select aria-label="Quick practice course" id="quick" on:change=move |ev|{
                     let id = event_target_value(&ev);
-                    if let Some(size)=sizes.with_value(|m|m.get(&id).copied()){
-                        warm_count.set(size);
+                    // A selection is infrequent. Reuse the index rather than
+                    // retaining a second map of every course ID and count.
+                    let count = index.with_value(|rows| rows.iter()
+                        .find(|row| row.course.id == id)
+                        .map(|row| row.course.count.min(practice_size)));
+                    if let Some(count) = count {
+                        warm_count.set(count);
                         selected.set(id);
                     }
                 }>{choices}</select>
                 <button class="btn primary" data-action="warm">"Start practice "{icon("arrow")}</button>
               </div>
             }.into_any()
-        });
+        })
+        };
         view! { {controls} }.into_any()
     } else if data.student {
         view! {<h2>"Waiting for questions"</h2><p>"Your courses have no available questions yet."</p>}.into_any()
@@ -369,7 +483,13 @@ fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtere
 }
 
 // Search and sorting cover the whole library. Only mount the cards in view.
-fn pager(offset: RwSignal<usize>, size: RwSignal<usize>, page: Memo<usize>, pages: Memo<usize>, bottom: bool) -> impl IntoView {
+fn pager(
+    offset: RwSignal<usize>,
+    size: RwSignal<usize>,
+    page: Memo<usize>,
+    pages: Memo<usize>,
+    bottom: bool,
+) -> impl IntoView {
     let change = move |next: usize| {
         offset.set(next.min(pages.get_untracked().saturating_sub(1)) * size.get_untracked());
         if bottom {
@@ -413,8 +533,8 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
         <button data-action="manage" class="btn primary">"Manage courses"</button></div>}
         .into_any();
     }
-    let in_progress=data.resume.is_some();
-    let expanded=RwSignal::new(false);
+    let in_progress = data.resume.is_some();
+    let expanded = RwSignal::new(false);
     let mut data = data;
     let completed = data.completed.to_string();
     let accuracy = if data.answered == 0 {
@@ -423,7 +543,12 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
         format!("{}%", percent(data.correct, data.answered))
     };
     let count = data.courses.len();
-    let LibraryState { query, order, category, offset } = expect_context::<LibraryState>();
+    let LibraryState {
+        query,
+        order,
+        category,
+        offset,
+    } = expect_context::<LibraryState>();
     let selected = order.get_untracked();
     let size = RwSignal::new(page_size());
     let resize = window_event_listener_untyped("resize", move |_| {
@@ -433,13 +558,20 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
         }
     });
     on_cleanup(move || resize.remove());
-    let index: Vec<_> = std::mem::take(&mut data.courses).into_iter().map(IndexedCourse::new).collect();
+    let index = std::mem::take(&mut data.courses);
     let saved = category.get_untracked();
     if saved != "All" && !index.iter().any(|c| c.group == saved) {
         category.set("All");
         offset.set(0);
     }
-    let tracks = ["All","AWS","Google Cloud","Kubernetes","Claude","Other"];
+    let tracks = [
+        "All",
+        "AWS",
+        "Google Cloud",
+        "Kubernetes",
+        "Claude",
+        "Other",
+    ];
     let tabs = tracks.into_iter().filter_map(|group| {
         let n = if group=="All" { count } else { index.iter().filter(|c|c.group==group).count() };
         let short = match group { "Google Cloud" => "GCP", "Kubernetes" => "K8s", _ => group };
@@ -450,30 +582,36 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
         })
     }).collect_view();
     let index = StoredValue::new(index);
-    let ordered = Memo::new(move |_| index.with_value(|rows| {
-        order.with(|sort| ordered_ids(rows, sort))
-    }));
-    let filtered = Memo::new(move |_| index.with_value(|rows| {
-        let tab = category.get();
-        ordered.with(|ids| query.with(|term| matching_ids(rows, ids, tab, &term.to_lowercase())))
-    }));
+    let ordered =
+        Memo::new(move |_| index.with_value(|rows| order.with(|sort| ordered_ids(rows, sort))));
+    let filtered = Memo::new(move |_| {
+        index.with_value(|rows| {
+            let tab = category.get();
+            ordered
+                .with(|ids| query.with(|term| matching_ids(rows, ids, tab, &term.to_lowercase())))
+        })
+    });
     let action = study_action(data, index, filtered);
     let stats = Memo::new(move |_| filtered.with(|ids| index.with_value(|rows| totals(rows, ids))));
     let pages = Memo::new(move |_| stats.get().0.div_ceil(size.get()));
     let page = Memo::new(move |_| result_page(offset.get(), stats.get().0, size.get()));
     // Changes to other pages should not rebuild the visible cards.
-    let visible = Memo::new(move |_| filtered.with(|ids| {
-        let size = size.get();
-        let start = (page.get() * size).min(ids.len());
-        ids[start..(start + size).min(ids.len())].to_vec()
-    }));
-    let cards = move || visible.with(|ids| {
+    let visible = Memo::new(move |_| {
+        filtered.with(|ids| {
+            let size = size.get();
+            let start = (page.get() * size).min(ids.len());
+            ids[start..(start + size).min(ids.len())].to_vec()
+        })
+    });
+    let cards = move || {
+        visible.with(|ids| {
         if ids.is_empty() {
             return view! {<p class="muted">"No matches. Change the filters or try an exam code or instructor name."</p>}
                 .into_any();
         }
         index.with_value(|rows| ids.iter().map(|&i| card(&rows[i])).collect_view().into_any())
-    });
+    })
+    };
     view!{
         <div class="library-layout">
           <div class="library-main">
