@@ -65,7 +65,7 @@ function launcher(target) {
       <p>Practice certification questions and take timed mock exams.</p>
       <div class="stack">
         <a class="btn primary" href="${target}/#owner" target="_top" rel="noreferrer">Open Prepdeck</a>
-        <a class="btn" href="${target}/#student" target="_top" rel="noreferrer">Student sign-in</a>
+        <a class="btn" href="${target}/#student" target="_top" rel="noreferrer">User sign-in</a>
       </div>
     </div>
   </div>
