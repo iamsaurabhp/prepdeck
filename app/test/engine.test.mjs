@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  grade, mergeQuestion, newAttempt, pct, reviewMap, score, shuffle, summarize
+  grade, mergeQuestion, newAttempt, pct, reviewMap, score, shuffle, summarize,
+  timingState, pauseAttempt, resumeAttempt, validTiming
 } from '../web/engine.js'
 
 const one = { id: 'one', domain: 'Storage', key: ['B'], version: 0 }
@@ -79,6 +80,97 @@ test('untimed sessions get independent IDs and independent progress', () => {
   assert.deepEqual(b.answers, {})
   assert.deepEqual(b.checked, [])
   assert.deepEqual(b.flagged, [])
+})
+
+const timed = (timing, overrides={}) => newAttempt({
+  mode:'mock', questions:[one], minutes:1, timing, ...overrides
+}, start)
+
+test('strict sessions and older records expire at zero while untimed sessions never expire', () => {
+  const a = timed({overtime:false,canPause:false})
+  assert.equal('timing' in a, false)
+  assert.equal(validTiming(a), true)
+  assert.equal(timingState(a, a.deadline-1).remaining, 1)
+  assert.equal(timingState(a, a.deadline-1).expired, false)
+  assert.equal(timingState(a, a.deadline).expired, true)
+  assert.equal(timingState(a, a.deadline+day).elapsed, 60000)
+  assert.equal(timingState(a, a.deadline+day).extra, 0)
+  assert.equal(pauseAttempt(a, start), false)
+  a.finishedAt=a.deadline
+  assert.equal(timingState(a, a.deadline+day).expired, false)
+  for (const mode of ['practice','mock']) {
+    const untimed = timed({overtime:true,canPause:true},{minutes:0,mode})
+    assert.equal('timing' in untimed, false)
+    assert.deepEqual(timingState(untimed, start+day), {
+      elapsed:day,remaining:0,extra:0,limit:0,paused:false,pauseMs:0,expired:false
+    })
+  }
+})
+
+test('pauses survive reloads and extend a strict cutoff without modifying its original deadline', () => {
+  const a = timed({canPause:true})
+  assert.equal(pauseAttempt(a, start+20000), true)
+  assert.equal(pauseAttempt(a, start+21000), false)
+  const b = JSON.parse(JSON.stringify(a))
+  assert.deepEqual(timingState(b, start+day), {
+    elapsed:20000,remaining:40000,extra:0,limit:60000,paused:true,pauseMs:day-20000,expired:false
+  })
+  assert.equal(validTiming(b), true)
+  assert.equal(resumeAttempt(b, start+day), true)
+  assert.equal(resumeAttempt(b, start+day+1000), false)
+  assert.equal(pauseAttempt(b, start+day+30000), true)
+  assert.equal(resumeAttempt(b, start+day+35000), true)
+  assert.equal(b.deadline, start+60000)
+  const cutoff = start+day+45000
+  assert.equal(timingState(b, cutoff-1).remaining, 1)
+  assert.equal(timingState(b, cutoff).expired, true)
+  assert.equal(pauseAttempt(b, cutoff), false)
+  b.finishedAt = cutoff
+  b.updatedAt = cutoff+day
+  b.score = score([one], {})
+  assert.equal(validTiming(b), true)
+  assert.equal(timingState(b, cutoff+day).elapsed, 60000)
+  assert.equal(timingState(b, cutoff+day).expired, false)
+})
+
+test('overtime counts only active time after the limit, including pauses before and after zero', () => {
+  const a = timed({canPause:true,overtime:true,pausedMs:123,pausedAt:start})
+  assert.deepEqual(a.timing, {canPause:true,overtime:true,pausedMs:0,pausedAt:null})
+  pauseAttempt(a, start+10000)
+  resumeAttempt(a, start+30000)
+  assert.equal(timingState(a, start+80000).extra, 0)
+  assert.equal(timingState(a, start+80000).expired, false)
+  assert.equal(timingState(a, start+80001).extra, 1)
+  assert.equal(pauseAttempt(a, start+95000), true)
+  assert.equal(timingState(a, start+110000).extra, 15000)
+  assert.equal(resumeAttempt(a, start+120000), true)
+  a.finishedAt = start+130000
+  a.score = score([one], {})
+  assert.deepEqual(timingState(a, start+day), {
+    elapsed:85000,remaining:0,extra:25000,limit:60000,paused:false,pauseMs:45000,expired:false
+  })
+  assert.equal(validTiming(a), true)
+  assert.equal(pauseAttempt(a, start+day), false)
+  assert.equal(pauseAttempt(timed({overtime:true}), start), false)
+})
+
+test('timing validation rejects malformed options and impossible pause intervals', () => {
+  const a = timed({canPause:true})
+  a.updatedAt=start+70000
+  const valid = changes => validTiming({...a,timing:{...a.timing,...changes}})
+  for (const changes of [
+    {canPause:false}, {canPause:'true'}, {overtime:1}, {other:true}, {pausedMs:0.5},
+    {pausedMs:-1}, {pausedMs:70001}, {pausedAt:start-1}, {pausedAt:a.deadline},
+    {pausedAt:start+70001,overtime:true}, {pausedMs:3000,pausedAt:start+2000},
+    {canPause:false,pausedMs:1000,overtime:true}, {canPause:false,pausedAt:start,overtime:true}
+  ]) assert.equal(valid(changes), false, JSON.stringify(changes))
+  assert.equal(valid({pausedAt:a.deadline-1}), true)
+  assert.equal(valid({pausedAt:a.deadline,pausedMs:1}), true)
+  for (const changes of [
+    {timing:null}, {deadline:null}, {deadline:start}, {mode:'practice'},
+    {score:{},finishedAt:a.deadline+1}, {score:{},finishedAt:null},
+    {score:{},finishedAt:a.deadline,timing:{...a.timing,pausedAt:start}}
+  ]) assert.equal(validTiming({...a,...changes}), false)
 })
 
 test('shuffle copies the collection, preserving every question and its original options', () => {

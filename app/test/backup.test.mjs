@@ -66,6 +66,21 @@ function harness(t) {
   } }
 }
 
+test('restore validates all timing records before writing and preserves paused mocks and legacy attempts', async t => {
+  const { revisions } = harness(t)
+  const data = backup()
+  const a = data.records[1].value
+  const timing = { overtime:true, canPause:true, pausedAt:1000, pausedMs:250 }
+  Object.assign(a, {mode:'mock',deadline:60001,updatedAt:1200,timing:{...timing,pausedMs:-1}})
+  await assert.rejects(importData(file(data)), /Invalid mock exam timing/)
+  assert.equal((await revisions()).length,0)
+  a.timing=timing
+  assert.equal((await importData(file(data))).added,4)
+  assert.deepEqual(value('attempt','attempt-2').timing,timing)
+  assert.equal(value('attempt','attempt-2').deadline,60001)
+  assert.equal(value('attempt','attempt-5').timing,undefined)
+})
+
 test('retry resumes acknowledged edits without duplicate versions and remaps attempt history', async t => {
   const { storage, revisions, interrupt } = harness(t)
   const progress = file(backup())

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {store,value,put,flush,loadAttempt,attempts} from '../web/data.js'
-import {newAttempt,score} from '../web/engine.js'
-import {leaveQuiz,openAttempt,setup,summary} from '../web/quiz.js'
+import {newAttempt,score,timingState,validTiming} from '../web/engine.js'
+import {leaveQuiz,openAttempt,setup,summary,checkExpired} from '../web/quiz.js'
 
 const record=(kind,item,version=1)=>store.rows.set(kind+'/'+item.id,{kind,id:item.id,value:item,version})
 const click=(root,cmd,pick)=>root.onclick({preventDefault(){},target:{closest:selector=>{
@@ -384,4 +384,149 @@ test('review keeps option IDs and answer text out of HTML markup',async t=>{
   assert.doesNotMatch(root.innerHTML,/<img src=x>|<script>/)
   assert.match(root.innerHTML,/data-pick="&quot;&gt;&lt;img src=x&gt;"/)
   assert.match(root.innerHTML,/Your answer · &lt;script&gt;/)
+})
+
+function timedExam(t,overtime=true,canPause=true){
+  const h=mapHarness(t),{a}=h
+  const start=a.createdAt
+  let now=start
+  t.mock.method(Date,'now',()=>now)
+  let tick
+  t.mock.method(globalThis,'setInterval',callback=>{tick=callback;return 1})
+  Object.assign(a,{mode:'mock',deadline:start+60000,testId:'t'})
+  if(overtime||canPause)a.timing={overtime,canPause,pausedAt:null,pausedMs:0}
+  record('attempt',a)
+  return {...h,at:seconds=>{now=start+seconds*1000},tick:()=>tick(),saved:()=>value('attempt',a.id)}
+}
+
+test('leaving after three answers saves position, hides content during a pause and resumes after the original deadline',async t=>{
+  const {root,ui,a,at,saved,tick,writes}=timedExam(t,false)
+  await openAttempt(root,ui,{id:a.id})
+  for(const option of ['A','B','A']){
+    await click(root,null,option)
+    await click(root,'next')
+  }
+  at(23)
+  leaveQuiz(true)
+  await flush()
+  assert.equal(saved().position,3)
+  assert.equal(saved().timing.pausedAt,a.createdAt+23000)
+  assert.deepEqual(saved().answers,{q:['A'],second:['B'],third:['A']})
+  at(3600)
+  assert.equal(await checkExpired(),false)
+  await openAttempt(root,ui,{id:a.id})
+  assert.match(root.innerHTML,/Exam paused/)
+  assert.doesNotMatch(root.innerHTML,/data-pick/)
+  const count=writes.length
+  await click(root,null,'B')
+  await tick()
+  assert.equal(writes.length,count)
+  leaveQuiz()
+  await openAttempt(root,ui,{id:a.id,resume:true})
+  await flush()
+  assert.match(root.innerHTML,/Question 4 \/ 4/)
+  assert.equal(timingState(saved()).remaining,37000)
+  assert.equal(validTiming(saved()),true)
+  at(3636)
+  await tick()
+  assert.equal(saved().score,null)
+  at(3638)
+  await tick()
+  await flush()
+  assert.equal(saved().score.correct,2)
+  assert.equal(saved().finishedAt,a.createdAt+3637000)
+  assert.equal(validTiming(saved()),true)
+})
+
+test('an overtime test waits for consent, keeps earning credit and reports extra time separately from pauses',async t=>{
+  const {a,root,ui,modal,at,saved,tick}=timedExam(t)
+  await openAttempt(root,ui,{id:a.id})
+  at(10)
+  await click(root,'pause')
+  at(40)
+  await click(root,'resume-time')
+  await flush()
+  at(89)
+  await tick()
+  assert.equal(timingState(saved()).remaining,1000)
+  at(90)
+  await tick()
+  assert.match(root.innerHTML,/Time is up/)
+  assert.match(root.innerHTML,/Submit now/)
+  assert.equal(await checkExpired(),false)
+  await click(root,null,'A')
+  assert.deepEqual(saved().answers,{})
+  at(94)
+  await click(root,'continue')
+  assert.match(root.innerHTML,/\+00:04/)
+  await click(root,null,'A')
+  await click(root,'pause')
+  at(104)
+  await click(root,'resume-time')
+  at(115)
+  const submitting=click(root,'finish')
+  modal.returnValue='ok'
+  modal.close()
+  await submitting
+  await flush()
+  const result=saved()
+  assert.equal(validTiming(result),true)
+  assert.equal(result.score.correct,1)
+  assert.equal(timingState(result).extra,15000)
+  const fields={}
+  const review={querySelector(s){return fields[s]??={value:'',querySelector:()=>({}),querySelectorAll:()=>[{},{}]}}}
+  await summary(review,ui,{id:a.id})
+  assert.match(review.innerHTML,/01:15 active/)
+  assert.match(review.innerHTML,/Extra time <b>00:15/)
+  assert.match(review.innerHTML,/Paused <b>00:40/)
+})
+
+test('strict mock continues away from the screen, overtime-only waits for a decision after reopening',async t=>{
+  const {a,root,ui,at,saved}=timedExam(t,false,false)
+  await openAttempt(root,ui,{id:a.id})
+  assert.doesNotMatch(root.innerHTML,/data-q="pause"/)
+  leaveQuiz(true)
+  const extra={...a,id:'overtime',timing:{overtime:true,canPause:false,pausedMs:0,pausedAt:null}}
+  record('attempt',extra)
+  at(120)
+  assert.equal(await checkExpired(),true)
+  assert.equal(saved().finishedAt,a.deadline)
+  assert.equal(value('attempt','overtime').score,null)
+  await openAttempt(root,ui,{id:'overtime'})
+  assert.match(root.innerHTML,/Continue in extra time/)
+  assert.match(root.innerHTML,/\+01:00/)
+})
+
+test('switching away pauses once and restores the same saved test from the mock setup',async t=>{
+  const {a,root,ui,at,saved,writes}=timedExam(t)
+  const events=new EventTarget()
+  document.addEventListener=events.addEventListener.bind(events)
+  document.removeEventListener=events.removeEventListener.bind(events)
+  await openAttempt(root,ui,{id:a.id})
+  at(12)
+  document.hidden=true
+  events.dispatchEvent(new Event('visibilitychange'))
+  events.dispatchEvent(new Event('visibilitychange'))
+  await flush()
+  assert.equal(writes.length,1)
+  assert.equal(saved().timing.pausedAt,a.createdAt+12000)
+  assert.match(root.innerHTML,/Exam paused/)
+  leaveQuiz()
+  document.hidden=false
+  await setup(root,ui,'mock',{})
+  assert.ok(root.innerHTML.includes('data-action="resume" data-id="'+a.id+'"'))
+})
+
+test('a reused resume route never unpauses a later remote pause',async t=>{
+  const {root,ui,a,saved,at,writes}=timedExam(t)
+  const route={id:a.id,resume:true}
+  await openAttempt(root,ui,route)
+  leaveQuiz()
+  at(10)
+  record('attempt',{...a,timing:{...a.timing,pausedAt:a.createdAt+5000},updatedAt:a.createdAt+5000},2)
+  await openAttempt(root,ui,route)
+  await flush()
+  assert.match(root.innerHTML,/Exam paused/)
+  assert.equal(timingState(saved()).paused,true)
+  assert.equal(writes.length,0)
 })

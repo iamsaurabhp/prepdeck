@@ -102,6 +102,45 @@ test('autosaves use no bank reads and immutable session fields preserve the orig
   assert.equal((await save(attempt())).status,400)
 })
 
+test('student timing stays fixed across overnight pauses, offline saves and overtime submission', async t => {
+  const { save, requests } = setup(t)
+  const timing = { canPause:true, overtime:true, pausedAt:null, pausedMs:0 }
+  const a = { ...attempt(), timing }
+  assert.equal((await save(a)).status,200)
+  requests.length = 0
+  for (const next of [undefined, { ...timing, canPause:false }, { ...timing, overtime:false }]) {
+    assert.equal((await save({ ...a,timing:next },1)).status,400)
+  }
+  const paused = { ...a, updatedAt:2000, timing:{ ...timing, pausedAt:2000 } }
+  assert.equal((await save(paused,1)).status,200)
+  const night = 12 * 3600000
+  const resumed = { ...a, updatedAt:2000+night, timing:{ ...timing, pausedMs:night } }
+  assert.equal((await save(resumed,2)).status,200)
+  assert.equal((await save({ ...resumed,timing },3)).status,400)
+  // A single write may contain both the pause and the resume after going offline.
+  const offline = { ...resumed, updatedAt:5000+night, timing:{ ...timing, pausedMs:night+2000 } }
+  assert.equal((await save(offline,3)).status,200)
+  assert.deepEqual(requests,[])
+  const finishedAt = a.deadline + offline.timing.pausedMs + 5*60000
+  const submitted = { ...finish(offline), finishedAt, updatedAt:finishedAt }
+  const response = await save(submitted,4)
+  assert.equal(response.status,200)
+  const { record } = await response.json()
+  assert.equal(record.value.finishedAt,finishedAt)
+  assert.equal(record.value.deadline,a.deadline)
+  assert.deepEqual(record.value.timing,offline.timing)
+  assert.equal(record.value.score.correct,1)
+})
+
+test('a legacy strict exam cannot gain overtime or pause permission after starting', async t => {
+  const { save } = setup(t)
+  const a = attempt()
+  assert.equal((await save(a)).status,200)
+  const timing = { canPause:true, overtime:true, pausedAt:null, pausedMs:0 }
+  assert.equal((await save({ ...a,timing },1)).status,400)
+  assert.equal((await save(finish(a),1)).status,200)
+})
+
 test('pinned edits survive a new key, but new attempts cannot claim old or hidden versions', async t => {
   const { edit, save } = setup(t)
   await edit(edited)

@@ -60,6 +60,22 @@ test('attempt changes persist on disk after closing and reopening the database',
   }
 })
 
+test('owner attempts retain pauses and reject malformed timing without overwriting the saved record', async t => {
+  const { read, put } = service(t)
+  const path = 'attempt/timed'
+  const a = { mode:'mock', createdAt:1000, deadline:61000, updatedAt:3000, score:null, finishedAt:null,
+    timing:{ canPause:true, overtime:true, pausedMs:500, pausedAt:2500 } }
+  assert.equal((await put(path, 0, a)).status, 200)
+  for (const timing of [
+    { ...a.timing, pausedMs:-10 }, { ...a.timing, pausedAt:'soon' },
+    { ...a.timing, canPause:false }, { ...a.timing, overtime:'true' }
+  ]) assert.equal((await put(path, 1, { ...a,timing })).status, 400)
+  const [record] = await read()
+  assert.equal(record.version, 1)
+  assert.deepEqual(record.value, a)
+  assert.equal((await put(path, 1, null)).status, 200)
+})
+
 test('a single concurrent update wins, stale clients see the current row, tombstones prevent stale creation', async t => {
   const { put, read } = service(t)
   const path = 'question/aib-c01-01-q013'
