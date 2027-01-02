@@ -1,6 +1,13 @@
 import {request,split,storageScope} from './transport.js'
-import {mergeQuestion} from './engine.js'
+import {mergeQuestion,timingState} from './engine.js'
+import {capabilities} from './roles.js'
 export const store={ session:null, catalog:null, rows:new Map(), tests:new Map(), loading:new Map() }
+export const currentAccess=()=>capabilities(store.session)
+export function canStudy(id) {
+  if(!id)return false
+  const {editCourses,invited}=currentAccess()
+  return editCourses || (invited && !!store.catalog?.courses.some(c=>c.id===id))
+}
 const cacheLimit=12
 const sourceRequests=new Map(), testRequests=new Map()
 const pending=new Map()
@@ -10,10 +17,22 @@ const acknowledged=new Map()
 let chain=Promise.resolve(), change=()=>{}, prefix=''
 export const whenChanged=cb=>change=cb
 export function all(kind) {
-  return [...store.rows.values()].filter(r=>r.kind===kind&&r.value!==null)
+  const matches=[]
+  for(const record of store.rows.values()){
+    if(record.kind===kind&&record.value!==null)matches.push(record)
+  }
+  return matches
 }
 export const row=(kind,id)=>store.rows.get(kind+'/'+id)
 export const value=(kind,id)=>row(kind,id)?.value
+// Background expiry checks run every few seconds. Skip sorting or copying
+// completed history, and stop on the first match when only polling.
+export function* expiredAttempts(except,now=Date.now()) {
+  for(const {kind,value:a} of store.rows.values()){
+    if(kind!=='attempt'||!a?.deadline||a.score||a.id===except)continue
+    if(timingState(a,now).expired&&canStudy(a.courseId))yield a
+  }
+}
 export const attempts=()=>all('attempt').map(r=>r.value).sort((a,b)=>b.updatedAt-a.updatedAt)
 export const waiting=()=>pending.size>0
 let stateTag='',conflictPrefix=''
@@ -56,13 +75,13 @@ function restorePending() {
         /^[a-z]+$/.test(r.kind) && Number.isSafeInteger(r.version))items.push(r)
     }catch{change('An incomplete browser draft was skipped. Saved records are unaffected.')}
   }
+  const {invited,editCourses}=currentAccess()
   for(const r of items) {
-    const user=store.session.user
-    if(user.role==='student'){
-      const editor=user.access?.permissions?.editCourses===true
+    if(invited){
       const edit=['course','test','question'].includes(r.kind)||(r.kind==='profile'&&r.id==='course-order')
-      if(!['attempt','settings','bookmark'].includes(r.kind)&&!(editor&&edit))continue
-      if(r.kind==='attempt'&&!editor&&!user.courseIds.includes(r.value?.courseId))continue
+      if(!['attempt','settings','bookmark'].includes(r.kind)&&!(editCourses&&edit))continue
+      // Draft recovery uses the saved assignment, even for archived courses.
+      if(r.kind==='attempt'&&!editCourses&&!store.session.user.courseIds.includes(r.value?.courseId))continue
     }
     const key=r.kind+'/'+r.id, server=store.rows.get(key)
     if(server && JSON.stringify(server.value)===JSON.stringify(r.value)) {
@@ -89,7 +108,7 @@ export async function init(onAuthenticated) {
   const [cat,state]=await Promise.all([json('/bank/catalog.json'),readState(),ready])
   if(closing)return
   store.catalog=cat
-  if(store.session.user.role==='student'){
+  if(currentAccess().invited){
     for(const r of cat.sharedRecords||[])if(r.kind==='question')store.rows.set('question/'+r.id,r)
   }
   for(const r of state.records) store.rows.set(r.kind+'/'+r.id,r)

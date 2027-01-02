@@ -1,4 +1,4 @@
-import { attempts, courses, courseIndex, store } from './data.js'
+import { attempts, courses, courseIndex, currentAccess } from './data.js'
 import { pct, reviewMap, summarize, timingState, validTiming } from './engine.js'
 import { clock, loadingView } from './ui.js'
 
@@ -155,7 +155,7 @@ function bindTopics(root, topics, courseId, {e, go, icon}) {
 
 export async function insights(root, ui) {
   const { e, icon, go, rerender } = ui
-  const student = store.session?.user?.role === 'student' && !store.session.user.access?.permissions?.editCourses
+  const student = !currentAccess().editCourses
   const available = courses()
   const sessions = attempts()
   const history = sessions.filter(a => a.score && (a.finishedAt || a.imported))

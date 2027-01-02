@@ -1,4 +1,5 @@
-import { json, store } from './data.js'
+import { currentAccess, json, store } from './data.js'
+import { roleLabels, rolePresets } from './roles.js'
 import { date, e, icon, busyButton } from './ui.js'
 
 const endpoint = '/api/students'
@@ -13,21 +14,12 @@ const button = (cmd, title, cls = 'small') =>
 const actions = title => `<p role="alert"></p><div class="actions end">${button('cancel', 'Cancel', '')}
   <button type="submit" class="btn primary">${title}</button></div>`
 
-const roles = {
-  user:   { name:'User',   manageUsers:false, editCourses:false, viewResults:false },
-  editor: { name:'Editor', manageUsers:false, editCourses:true,  viewResults:false },
-  admin:  { name:'Admin',  manageUsers:true,  editCourses:true,  viewResults:true }
-}
 const grants = { manageUsers:'Manage users', editCourses:'Edit courses', viewResults:'View results' }
 const grantKeys = Object.keys(grants)
-function accessFor(user) {
-  const role = user?.access?.role || 'user'
-  const permissions = user?.access?.permissions || roles[role]
-  return { role, permissions }
-}
+const accessFor = user => user?.access ?? { role:'user', permissions:rolePresets.user }
 const sameAccess = (a,b) => a.role === b.role && grantKeys.every(k => a.permissions[k] === b.permissions[k])
 const elevated = access => access.role !== 'user' || grantKeys.some(k => access.permissions[k])
-const custom = access => grantKeys.some(k => roles[access.role][k] !== access.permissions[k])
+const custom = access => grantKeys.some(k => rolePresets[access.role][k] !== access.permissions[k])
 const editable = (person, viewer) => viewer.manageUsers && person.id !== viewer.id &&
   !person.locked && (viewer.owner || !elevated(accessFor(person)))
 
@@ -83,7 +75,7 @@ function row(s, index, available, viewer) {
         <span class="avatar" aria-hidden="true">${e(s.username[0].toUpperCase())}</span>
         <div class="grow"><div class="row"><h3 id="student-${index}">${e(s.username)}</h3>
           <span class="pill student-state ${!s.active ? 'skipped' : s.enrolled ? 'correct' : ''}">${status}</span></div>
-          <small><strong>${roles[access.role].name}${custom(access) ? ' (custom)' : ''}</strong>${hint ? ' · ' + e(hint) : ''}</small>
+          <small><strong>${roleLabels[access.role]}${custom(access) ? ' (custom)' : ''}</strong>${hint ? ' · ' + e(hint) : ''}</small>
         </div>
       </div>
       ${metrics(showCourses ? (access.permissions.editCourses ? 'All' :
@@ -133,8 +125,8 @@ function roleFields(access, editing) {
   return `<section class="user-authority" aria-label="Role and permissions">
     <div class="user-role">
       <label class="field">Role<select name="accessRole" ${editing ? 'autofocus' : ''}>
-        ${Object.entries(roles).map(([key, preset]) =>
-          `<option value="${key}" ${key === access.role ? 'selected' : ''}>${preset.name}</option>`).join('')}
+        ${Object.entries(roleLabels).map(([key, label]) =>
+          `<option value="${key}" ${key === access.role ? 'selected' : ''}>${label}</option>`).join('')}
       </select></label>
       <button type="button" class="btn small" id="permission-toggle" aria-expanded="false" aria-controls="permission-options">
         <span>Permissions</span>${icon('chevron')}
@@ -207,8 +199,8 @@ function coursePicker(form, courses, student, owner) {
       toggle.setAttribute('aria-expanded', String(!options.hidden))
     }
     role.onchange = () => {
-      for (const key of grantKeys) form.elements[key].checked = roles[role.value][key]
-      filter()
+      for (const key of grantKeys) form.elements[key].checked = rolePresets[role.value][key]
+      updateAccess()
     }
   }
   const search = form.querySelector('[type=search]')
@@ -220,29 +212,45 @@ function coursePicker(form, courses, student, owner) {
   const choices = Array.from(form.querySelectorAll('.student-course'), label => ({
     label, input: label.querySelector('input'), text: label.textContent.toLowerCase()
   }))
-  const selected = () => choices.filter(c => c.input.checked).map(c => c.input.value)
-  const coursesChanged = ids => ids.length !== assigned.size || ids.some(id => !assigned.has(id))
   const submit = form.querySelector('[type=submit]')
-  function filter(event) {
+  let ids = []
+  // The save button and the request must agree on which fields changed.
+  // Full-library access supersedes assignments without erasing them.
+  function changes() {
     const access = readAccess()
-    const policyChanged = !sameAccess(initial, access)
+    const policyChanged = owner && !sameAccess(initial, access)
+    const coursesChanged = !access.permissions.editCourses &&
+      (ids.length !== assigned.size || ids.some(id => !assigned.has(id)))
     const replacement = student && policyChanged && elevated(access) && (!student.enrolled || student.delegatedCredential)
-    if (role && (!event || event.target?.name === 'accessRole' || grantKeys.includes(event.target?.name))) {
+    return { access, policyChanged, coursesChanged, replacement }
+  }
+  function updateAccess() {
+    const { access, policyChanged, coursesChanged, replacement } = changes()
+    if (role) {
       const total = grantKeys.filter(k => access.permissions[k]).length
       toggle.querySelector('span').textContent = 'Permissions · ' + total
       picker.hidden = access.permissions.editCourses
-      form.querySelector('#access-scope').textContent = describeAccess(access.permissions)
+      const scope = form.querySelector('#access-scope')
+      const description = describeAccess(access.permissions)
+      if (scope.textContent !== description) scope.textContent = description
     }
-    if (student) submit.textContent = replacement ? 'Save & issue invite' : 'Save access'
+    if (student) {
+      submit.textContent = replacement ? 'Save & issue invite' : 'Save access'
+      submit.disabled = !!(replacement && !student.active) || (!policyChanged && !coursesChanged)
+    }
     const message = !student ? 'Share the private invite link so the user can choose a password.' :
       replacement && !student.active ? 'Restore access before issuing a new invite for this role.' :
       replacement ? 'Saving will replace the current sign-in or invite. Send the new link privately to the user.' :
       'The user must sign in again after access changes.'
     if (note.textContent !== message) note.textContent = message
+  }
+  function filter(event) {
     const query = search.value.trim().toLowerCase()
     const terms = query.split(/\s+/)
     let visible = 0, checked = 0
+    ids = []
     for (const { label, input, text } of choices) {
+      if (input.checked) ids.push(input.value)
       label.hidden = (only.checked && !input.checked) || !terms.every(term => text.includes(term))
       if (label.hidden) continue
       visible++
@@ -254,7 +262,6 @@ function coursePicker(form, courses, student, owner) {
       const next = choices.slice(index + 1).find(c => !c.label.hidden) || choices.findLast(c => !c.label.hidden)
       ;(next?.input || only).focus()
     }
-    const ids = selected()
     status.textContent = ids.length + ' of ' + choices.length + ' selected'
     selectAll.textContent = query ? 'Select matches (' + visible + ')' : 'Select all'
     clearAll.textContent = query ? 'Clear matches' : 'Clear all'
@@ -263,8 +270,7 @@ function coursePicker(form, courses, student, owner) {
     empty.hidden = !!visible
     empty.textContent = only.checked && !ids.length ? 'No selections yet. Clear “Selected only” to browse courses.' :
       !list.length ? 'No courses available.' : 'No matches. Try another course code or name.'
-    if (student) submit.disabled = !!(replacement && !student.active) ||
-      (!policyChanged && (access.permissions.editCourses || !coursesChanged(ids)))
+    updateAccess()
   }
   function setVisible(checked) {
     for (const { label, input } of choices) {
@@ -274,7 +280,12 @@ function coursePicker(form, courses, student, owner) {
   }
   selectAll.onclick = () => setVisible(true)
   clearAll.onclick = () => setVisible(false)
-  form.oninput = filter
+  form.oninput = event => {
+    const name = event?.target?.name
+    if (name === 'username' || name === 'accessRole') return
+    if (grantKeys.includes(name)) updateAccess()
+    else filter(event)
+  }
   search.onkeydown = ev => { if (ev.key === 'Enter') ev.preventDefault() }
   filter()
   if (!student) {
@@ -282,15 +293,12 @@ function coursePicker(form, courses, student, owner) {
     username.oninput = () => username.setCustomValidity(username.value.toLowerCase() === 'admin' ? 'Choose another username.' : '')
   }
   return () => {
-    const access = readAccess()
-    const ids = selected()
+    const { access, policyChanged, coursesChanged } = changes()
     const body = student ? { action:'access', id:student.id } :
       { action:'create', username:form.elements.username.value }
-    if (owner && (!student || !sameAccess(initial,access))) body.access = access
-    // Full-library editing temporarily supersedes course assignments. Keep
-    // the previous selection intact for when the owner removes that grant.
+    if (owner && (!student || policyChanged)) body.access = access
     if (!student) body.courseIds = access.permissions.editCourses ? [] : ids
-    else if (!body.access || (!access.permissions.editCourses && coursesChanged(ids))) body.courseIds = ids
+    else if (coursesChanged) body.courseIds = ids
     return body
   }
 }
@@ -320,14 +328,17 @@ function confirmation(form, student, cmd) {
 }
 
 export async function students(root, ui) {
+  const viewer = currentAccess()
+  if (!viewer.directory) {
+    root.innerHTML = ''
+    root.onclick = null
+    return
+  }
   const { courses, students: list } = await json(endpoint)
+  const { owner } = viewer
   const actor = store.session?.user
-  const owner = !actor?.role
-  const { permissions } = accessFor(actor)
-  const viewer = { id:actor?.id, owner, manageUsers:owner || permissions.manageUsers,
-    viewResults:owner || permissions.viewResults }
   const available = new Set(courses.map(c => c.id))
-  const self = owner && actor?.login && !store.session.local ? ownerRow(actor.login) : ''
+  const self = owner && actor?.login ? ownerRow(actor.login) : ''
   const count = list.length + (self ? 1 : 0)
   const enrolled = list.filter(s => s.active && s.enrolled).length + (self ? 1 : 0)
   const pending = list.filter(s => s.active && !s.enrolled && s.inviteExpiresAt > Date.now()).length

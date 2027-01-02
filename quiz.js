@@ -1,5 +1,5 @@
 import {icon,e,toast,confirm,modal,close,courseOptions,clock,date,busyButton} from './ui.js'
-import {store,courses,questions,coursePool,attempts,row,value,put,flush,loadAttempt,imageSource} from './data.js'
+import {store,currentAccess,expiredAttempts,courses,questions,coursePool,attempts,row,value,put,flush,loadAttempt,imageSource} from './data.js'
 import {score,pct,grade,shuffle,newAttempt,reviewMap,timingState,pauseAttempt,resumeAttempt} from './engine.js'
 
 let ticker, generation=0, clearFocus, clearLayout, suspendActive
@@ -34,8 +34,8 @@ export async function checkExpired(except) {
   checking=true
   let changed=false
   try{
-    for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&timingState(a).expired){
-      if(store.session?.user?.role==='student'&&!store.session.user.access?.permissions?.editCourses&&!store.catalog.courses.some(c=>c.id===a.courseId))continue
+    // Freeze only the due sessions before asynchronous grading begins.
+    for(const a of [...expiredAttempts(except)]){
       try{
         const qs=await loadAttempt(a)
         if(value('attempt',a.id)!==a)continue
@@ -50,7 +50,7 @@ export async function setup(root,ui,mode,opts) {
   const gen=generation
   const cs=courses(),pref=value('settings','preferences')||{}
   const course=cs.find(c=>c.id===(opts.courseId||pref.favorite))||cs[0]
-  const learner=store.session?.user?.role==='student'&&!store.session.user.access?.permissions?.editCourses
+  const learner=!currentAccess().editCourses
   if(!course&&learner){root.innerHTML='<div class="panel empty"><h2>No assigned courses yet</h2><p>Ask your administrator to assign a course, then sign in again.</p></div>';return}
   if(!course){root.innerHTML='<div class="panel empty">Add a course in Course manager before starting.</div>';return}
   const mock=mode==='mock',tests=course.tests.filter(t=>t.questionCount)

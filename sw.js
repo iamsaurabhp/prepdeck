@@ -7,7 +7,7 @@ const files = new Set([
   'data.js','dm-sans.woff2','engine.js','figtree.woff2','focus.css','geist.woff2',
   'hero.svg','icon-192.png','icon-512.png','insights.css','insights.js','manage.js',
   'manifest.webmanifest','mark.svg','newsreader.woff2','prepdeck.js','prepdeck_bg.wasm',
-  'quiz.js','results.css','students.css','students.js','style.css','transport.js','ui.js'
+  'quiz.js','results.css','roles.js','students.css','students.js','style.css','transport.js','ui.js'
 ])
 
 function offline() {

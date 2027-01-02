@@ -1,0 +1,21 @@
+# Local configuration and credentials at any depth
+.env*
+.dev.vars*
+!.dev.vars.example
+*.pem
+*.pfx
+*.key
+.local/
+.wrangler/
+node_modules/
+
+# Private study data and build products
+bank/
+Mock Test Bank/
+dist/
+*.sqlite*
+*.db
+*.log
+*.zip
+*.sql.gz
+.DS_Store
