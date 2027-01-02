@@ -491,8 +491,8 @@ pub fn Overview(data: Dashboard) -> impl IntoView {
               <path d="M4 7h16M7 12h10M10 17h4"/>
             </svg>
             <select id="sort" aria-label="Sort courses" on:change=move |ev|{offset.set(0);order.set(event_target_value(&ev))}>
-              <option value="default" selected=selected=="default">"Sort"</option><option value="name" selected=selected=="name">"Name A–Z"</option><option value="recent" selected=selected=="recent">"Recently studied"</option>
-              <option value="started" selected=selected=="started">"Started only"</option><option value="new" selected=selected=="new">"Not started"</option>
+              <option value="default" selected=selected=="default">"Sort"</option><option value="name" selected=selected=="name">"Name A–Z"</option><option value="recent" selected=selected=="recent">"Recent"</option>
+              <option value="started" selected=selected=="started">"Started"</option><option value="new" selected=selected=="new">"Not started"</option>
             </select></label>
         </div></div>
         <div class="course-tabs" role="group" aria-label="Filter courses by certification">{tabs}</div>

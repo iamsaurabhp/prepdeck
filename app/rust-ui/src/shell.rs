@@ -21,7 +21,7 @@ const NAV: [(&str, &str, &str); 9] = [
     ("history", "History", "history"),
     ("chart", "Analytics", "chart"),
     ("manage", "Course manager", "manage"),
-    ("students", "Students", "students"),
+    ("students", "Users", "students"),
     ("settings", "Settings", "settings"),
 ];
 
@@ -38,18 +38,18 @@ fn heading(page: &str) -> &'static str {
 }
 
 #[component]
-fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView {
+fn App(login: String, local: bool, date: String, role: String, edit: bool, directory: bool) -> impl IntoView {
     let page = RwSignal::new("home".to_owned());
     let dashboard = RwSignal::<Option<Dashboard>>::new(None);
     provide_context(crate::dashboard::LibraryState::new());
     APP.set(Some(Shell { page, dashboard }));
     let initial = login.chars().take(1).collect::<String>().to_uppercase();
     let nav=NAV.into_iter().filter(|(id,_,_)| match *id {
-        "students" => !student && !local,
-        "manage" => !student,
+        "students" => directory && !local,
+        "manage" => edit,
         _ => true,
     }).map(|(id,label,symbol)| {
-        let group=match id{"home"=>Some("Study"),"manage"=>Some("Administration"),_=>None};
+        let group=match id{"home"=>Some("Study"),"manage"=>Some("Administration"),"students" if !edit=>Some("Administration"),_=>None};
         view!{
             {group.map(|n|view!{<div class="nav-label">{n}</div>})}
             <button type="button" class="nav-link" data-action=id
@@ -76,7 +76,7 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
           </div>
           <nav aria-label="Main navigation">{nav}</nav>
           <div class="rail-tail"><div class="profile">
-            <span class="avatar">{initial}</span><span><b>{login}</b><small>{if local{"Local profile"}else if student{"Student"}else{"Administrator"}}</small></span>
+            <span class="avatar">{initial}</span><span><b>{login}</b><small>{if local{"Local profile".to_owned()}else{role}}</small></span>
           </div></div>
         </aside>
         <main tabindex="-1"><div class="container">
@@ -94,7 +94,7 @@ fn App(login: String, local: bool, date: String, student: bool) -> impl IntoView
 }
 
 #[wasm_bindgen]
-pub fn mount_app(login: String, local: bool, date: String, student: bool) -> Result<(), JsValue> {
+pub fn mount_app(login: String, local: bool, date: String, role: String, edit: bool, directory: bool) -> Result<(), JsValue> {
     let root = document()
         .get_element_by_id("root")
         .ok_or_else(|| JsValue::from_str("Missing application root"))?
@@ -102,7 +102,7 @@ pub fn mount_app(login: String, local: bool, date: String, student: bool) -> Res
     root.set_inner_html("");
     mount_to(
         root,
-        move || view! {<App login=login local=local date=date student=student/>},
+        move || view! {<App login=login local=local date=date role=role edit=edit directory=directory/>},
     )
     .forget();
     Ok(())
