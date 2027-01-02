@@ -1,7 +1,7 @@
 import { api } from './api.js'
 
 const missing = () => Response.json({ error: 'File not found.' }, { status: 404 })
-const denied = () => Response.json({ error: 'Students have read-only course access.' }, { status: 403 })
+const denied = () => Response.json({ error: 'Course editing permission required.' }, { status: 403 })
 const name = /^[a-zA-Z0-9_.:-]{1,200}$/
 const upload = /^\/api\/images\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const diagram = /^images\/[0-9a-f]{64}\.(?:png|jpg|webp|gif)$/
@@ -20,7 +20,7 @@ async function metadata(env, origin, path) {
   return response.json()
 }
 
-async function baseCatalog(env, origin) {
+export async function baseCatalog(env, origin) {
   let catalog = catalogs.get(env.ASSETS)
   if (!catalog) {
     catalog = await metadata(env, origin, 'catalog.json')
@@ -135,7 +135,7 @@ export async function availableCourses(env, origin) {
 
 // Reuse the same grant and archive rules for grading as for studying.
 export async function gradingLibrary(env, origin, student, attempt) {
-  if (!grants(student).has(attempt.courseId)) return null
+  if (!student.access?.permissions?.editCourses && !grants(student).has(attempt.courseId)) return null
   const view = await library(env, origin, new Set([attempt.courseId]), 'grading', attempt.ids)
   if (!view.courses.length || (attempt.testId != null && !view.tests.has(attempt.testId))) return null
   return view

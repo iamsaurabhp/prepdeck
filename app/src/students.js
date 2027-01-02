@@ -1,5 +1,5 @@
 import { payload } from './pages.js'
-import { studentSession, session } from './auth.js'
+import { studentSession, session, accessPolicy } from './auth.js'
 import { proofShape, usernameShape, verifierKey } from './admin.js'
 import { availableCourses } from './sharing.js'
 
@@ -77,18 +77,49 @@ export async function studentAuth(request, env, url) {
   return studentSession(env, url.origin, row.id, row.revision)
 }
 
+// Delegates can only administer ordinary accounts. Without full library
+// access they cannot issue credentials for accounts with wider assignments.
+function directoryScope(actor, owner) {
+  const isOwner = actor.id === owner && !actor.role
+  const permissions = actor.role === 'student' ? actor.access?.permissions : null
+  const manage = isOwner || permissions?.manageUsers === true
+  const scores = isOwner || permissions?.viewResults === true
+  const allowed = !isOwner && manage && !permissions.editCourses ? new Set(actor.courseIds) : null
+  let filter = 'owner_id=?'
+  const params = [owner]
+  if (!isOwner) {
+    filter += ' AND access_policy IS NULL AND id<>?'
+    params.push(actor.id)
+    if (allowed) {
+      filter += ' AND NOT EXISTS (SELECT 1 FROM json_each(course_ids) c WHERE c.value NOT IN (SELECT value FROM json_each(?)))'
+      params.push(JSON.stringify([...allowed]))
+    }
+  }
+  // Recheck the manager in the write itself, including after concurrent
+  // demotions, suspensions and changes to the manager's assignments.
+  const guard = isOwner ? '' : ` AND EXISTS (SELECT 1 FROM students AS manager
+    WHERE manager.id=? AND manager.owner_id=? AND manager.revision=? AND manager.active=1
+      AND manager.verifier IS NOT NULL AND json_extract(manager.access_policy,'$.permissions.manageUsers')=1)`
+  const actorParams = isOwner ? [] : [actor.id, owner, actor.revision]
+  return { isOwner, manage, scores, allowed, filter, params, guard, actorParams }
+}
+
 // Only aggregate performance and the ten most recent scores leave the database.
 // Personal answers, preferences, bookmarks, hashes and invite codes stay out.
-async function overview(env, origin, owner) {
-  const courses = await availableCourses(env, origin)
+async function overview(env, origin, scope) {
+  const { isOwner, manage, scores, allowed, filter, params } = scope
+  const courses = manage ? (await availableCourses(env, origin)).filter(c => !allowed || allowed.has(c.id)) : []
   const { results } = await env.DB.prepare(`SELECT id,username,active,course_ids,invite_until,last_login,
-    verifier IS NOT NULL AS enrolled FROM students WHERE owner_id=? ORDER BY username`).bind(owner).all()
+    verifier IS NOT NULL AS enrolled,access_policy,delegated_credential FROM students WHERE ${filter} ORDER BY username`)
+    .bind(...params).all()
   const list = new Map(results.map(row => [row.id, {
     id: row.id, username: row.username, active: !!row.active, enrolled: !!row.enrolled,
-    inviteExpiresAt: row.invite_until, courseIds: JSON.parse(row.course_ids),
-    completed:0, accuracy:null, lastActive:row.last_login, results:[]
+    ...(manage && { inviteExpiresAt:row.invite_until, courseIds:JSON.parse(row.course_ids) }),
+    ...(isOwner && row.access_policy && { access:accessPolicy(JSON.parse(row.access_policy)) }),
+    ...(isOwner && row.delegated_credential && { delegatedCredential:true }),
+    ...(scores && { completed:0, accuracy:null, lastActive:row.last_login, results:[] })
   }]))
-  if (list.size) {
+  if (scores && list.size) {
     const grades = await env.DB.prepare(`WITH scored AS (
       SELECT a.user_id,a.updated_at,
         substr(json_extract(a.payload,'$.title'),1,320) AS title,
@@ -96,17 +127,18 @@ async function overview(env, origin, owner) {
         json_extract(a.payload,'$.score.correct') AS correct,
         json_extract(a.payload,'$.score.total') AS total,
         json_extract(a.payload,'$.finishedAt') AS finishedAt
-      FROM students s JOIN app_records a ON s.id=a.user_id AND a.kind='attempt'
-      WHERE s.owner_id=? AND a.payload IS NOT NULL AND json_type(a.payload,'$.score')='object'
+      FROM app_records a WHERE a.kind='attempt' AND a.user_id IN (SELECT id FROM students WHERE ${filter})
+        AND a.payload IS NOT NULL AND json_type(a.payload,'$.score')='object'
     ), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY finishedAt DESC, updated_at DESC) AS rn,
         count(*) OVER (PARTITION BY user_id) AS completed,
         round(100.0*sum(correct) OVER (PARTITION BY user_id)/nullif(sum(total) OVER (PARTITION BY user_id),0)) AS accuracy,
         max(updated_at) OVER (PARTITION BY user_id) AS recent
       FROM scored
-    ) SELECT * FROM ranked WHERE rn <= 10 ORDER BY rn`).bind(owner).all()
+    ) SELECT * FROM ranked WHERE rn <= 10 ORDER BY rn`).bind(...params).all()
     for (const {user_id,completed,accuracy,recent,title,mode,correct,total,finishedAt} of grades.results) {
       const student = list.get(user_id)
+      if (!student) continue
       student.completed = completed
       student.accuracy = accuracy
       student.lastActive = Math.max(student.lastActive || 0, recent)
@@ -116,37 +148,75 @@ async function overview(env, origin, owner) {
   return Response.json({ courses, students: [...list.values()] })
 }
 
-export async function classroom(request, env, url) {
+const forbidden = () => fail(403, 'Your account cannot make this change.')
+const retry = () => fail(409, 'Access changed. Refresh the user list and try again.')
+
+export async function classroom(request, env, url, actor) {
   const owner = String(env.GITHUB_OWNER_ID)
-  if (request.method === 'GET') return overview(env, url.origin, owner)
+  if (!actor?.id) return forbidden()
+  const scope = directoryScope(actor, owner)
+  const { isOwner, manage, scores, allowed, filter, params, guard, actorParams } = scope
+  if (!isOwner && !actor.revision) return forbidden()
+  if (request.method === 'GET') return manage || scores ? overview(env, url.origin, scope) : forbidden()
+  if (!manage) return forbidden()
   if (request.method !== 'POST') return fail(405, 'Use GET or POST.')
   const body = await payload(request, 32768)
   const { action, id, active, courseIds, username } = body || {}
   if (!['create','invite','access','status'].includes(action)) return invalid()
   if (action !== 'create' && (typeof id !== 'string' || !/^student-[a-f0-9-]{36}$/.test(id))) return invalid()
+  if (Object.hasOwn(body,'role') || Object.hasOwn(body,'permissions')) return invalid()
+  const setPolicy = Object.hasOwn(body,'access')
+  let policy = null
+  if (setPolicy) {
+    if (!isOwner) return forbidden()
+    if (action !== 'create' && action !== 'access') return invalid()
+    const parsed = accessPolicy(body.access)
+    if (parsed === undefined) return invalid()
+    if (parsed) policy = JSON.stringify(parsed)
+  }
+  const target = 'id=? AND '+filter+guard
+  const targetParams = [id,...params,...actorParams]
   if (action === 'status') {
     if (typeof active !== 'boolean') return invalid()
-    // Suspension invalidates every session and cancels unredeemed links. Restoring
-    // an enrolled student preserves their password and study history.
+    // Suspension invalidates every session and cancels unredeemed links.
     const result = await env.DB.prepare(`UPDATE students SET active=?, revision=?,
       invite_hash=CASE WHEN ?=0 THEN NULL ELSE invite_hash END,
       invite_until=CASE WHEN ?=0 THEN NULL ELSE invite_until END
-      WHERE id=? AND owner_id=?`)
-      .bind(+active, crypto.randomUUID(), +active, +active, id, owner).run()
-    return result.meta.changes ? ok() : fail(404, 'Student not found.')
+      WHERE ${target}`)
+      .bind(+active, crypto.randomUUID(), +active, +active, ...targetParams).run()
+    return result.meta.changes ? ok() : isOwner ? fail(404, 'User not found.') : forbidden()
+  }
+  let current, assigned
+  if (action === 'access') {
+    current = await env.DB.prepare(`SELECT active,course_ids,access_policy,revision,delegated_credential,
+      verifier IS NOT NULL AS enrolled FROM students WHERE ${target}`).bind(...targetParams).first()
+    if (!current) return isOwner ? fail(404, 'User not found.') : forbidden()
+    if (!setPolicy) policy = current.access_policy
   }
   if (action === 'create' || action === 'access') {
-    if (!Array.isArray(courseIds) || new Set(courseIds).size !== courseIds.length) return invalid()
-    const allowed = new Set((await availableCourses(env, url.origin)).map(c => c.id))
-    if (courseIds.some(cid => typeof cid !== 'string' || !allowed.has(cid))) {
-      return fail(400, 'One of these courses is unavailable. Refresh the list and try again.')
+    if (courseIds === undefined && current && setPolicy) assigned = current.course_ids
+    else {
+      if (!Array.isArray(courseIds) || new Set(courseIds).size !== courseIds.length) return invalid()
+      if (allowed && courseIds.some(cid => !allowed.has(cid))) return forbidden()
+      const visible = new Set((await availableCourses(env, url.origin)).map(c => c.id))
+      if (current) for (const existing of JSON.parse(current.course_ids)) visible.add(existing)
+      if (courseIds.some(cid => typeof cid !== 'string' || !visible.has(cid))) {
+        return fail(400, 'One of these courses is unavailable. Refresh the list and try again.')
+      }
+      assigned = JSON.stringify(courseIds)
     }
-    if (action === 'access') {
-      const result = await env.DB.prepare('UPDATE students SET course_ids=?, revision=? WHERE id=? AND owner_id=?')
-        .bind(JSON.stringify(courseIds), crypto.randomUUID(), id, owner).run()
-      return result.meta.changes ? ok() : fail(404, 'Student not found.')
-    }
-    if (!usernameShape(username) || username.toLowerCase() === 'admin') {
+    if (current) {
+      // Never carry a pending invitation or a manager-issued credential
+      // into an elevated account. Only the owner sees its replacement link.
+      const replace = policy && policy !== current.access_policy && (!current.enrolled || current.delegated_credential)
+      if (!replace) {
+        const result = await env.DB.prepare(`UPDATE students SET course_ids=?, access_policy=?, revision=?
+          WHERE ${target} AND revision=?`)
+          .bind(assigned, policy, crypto.randomUUID(), ...targetParams, current.revision).run()
+        return result.meta.changes ? ok() : retry()
+      }
+      if (!current.active) return fail(409, 'Restore access before granting this user a new role.')
+    } else if (!usernameShape(username) || username.toLowerCase() === 'admin') {
       return fail(400, 'Choose a username of 3–40 letters, numbers, periods, hyphens or underscores. Admin is reserved.')
     }
   }
@@ -156,18 +226,23 @@ export async function classroom(request, env, url) {
   const until = now + 48 * 60 * 60 * 1000
   if (action === 'create') {
     const result = await env.DB.prepare(`INSERT INTO students
-      (id,owner_id,username,course_ids,invite_hash,invite_until,revision,created_at)
-      SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
-        (SELECT 1 FROM admin_login WHERE user_id=? AND username=? COLLATE NOCASE)
+      (id,owner_id,username,course_ids,invite_hash,invite_until,revision,created_at,access_policy,delegated_credential)
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS
+        (SELECT 1 FROM admin_login WHERE user_id=? AND username=? COLLATE NOCASE)${guard}
       ON CONFLICT(owner_id,username) DO NOTHING`)
-      .bind('student-' + crypto.randomUUID(), owner, username, JSON.stringify(courseIds), digest, until,
-        crypto.randomUUID(), now, owner, username).run()
-    if (!result.meta.changes) return fail(409, 'This username is already in use.')
+      .bind('student-' + crypto.randomUUID(), owner, username, assigned, digest, until,
+        crypto.randomUUID(), now, policy, +!isOwner, owner, username, ...actorParams).run()
+    if (!result.meta.changes) return fail(409, 'Username unavailable or your access changed. Refresh and try again.')
   } else {
+    const promoting = action === 'access'
     const result = await env.DB.prepare(`UPDATE students SET invite_hash=?,invite_until=?,revision=?,
-      verifier=NULL,salt=NULL,attempts=0,window_until=0 WHERE id=? AND owner_id=? AND active=1`)
-      .bind(digest, until, crypto.randomUUID(), id, owner).run()
-    if (!result.meta.changes) return fail(409, 'Restore this student before creating a new link.')
+      verifier=NULL,salt=NULL,attempts=0,window_until=0,delegated_credential=?
+      ${promoting ? ',course_ids=?,access_policy=?' : ''}
+      WHERE ${target} AND active=1 ${promoting ? 'AND revision=?' : ''}`)
+      .bind(digest, until, crypto.randomUUID(), +!isOwner, ...(promoting ? [assigned,policy] : []),
+        ...targetParams, ...(promoting ? [current.revision] : [])).run()
+    if (!result.meta.changes) return promoting ? retry() : isOwner ?
+      fail(409, 'Restore this user before creating a new link.') : forbidden()
   }
   return Response.json({ inviteUrl: url.origin + '/#invite=' + token, expiresAt: until })
 }

@@ -1,5 +1,7 @@
 // Used by both the Worker and the local server, after authentication.
 import { verifyAttempt } from './grading.js'
+import { validContent } from './content.js'
+import { validTarget } from './targets.js'
 import { validTiming } from '../web/engine.js'
 const KINDS = new Set(['attempt', 'settings', 'bookmark', 'course', 'test',
   'question', 'revision', 'image', 'archive', 'profile'])
@@ -71,10 +73,16 @@ function record(row) {
 
 const stateTag = tag => 'W/"state-' + (tag || 'empty') + '"'
 
-async function state(request, db, owner) {
+async function state(request, db, owner, shared = null) {
+  // A delegated editor sees two namespaces. Never include the owner's
+  // private profile, settings or study records in the editor's response.
+  const tags = shared === null ? 'SELECT tag FROM app_state_tags WHERE user_id = ?' :
+    "SELECT COALESCE((SELECT tag FROM app_state_tags WHERE user_id=?),'') || '.' || " +
+    "COALESCE((SELECT tag FROM app_state_tags WHERE user_id=?),'') AS tag"
+  const args = shared === null ? [owner] : [owner, shared]
   const conditional = request.headers.get('If-None-Match')
   if (conditional) {
-    const current = await db.prepare('SELECT tag FROM app_state_tags WHERE user_id = ?').bind(owner).first()
+    const current = await db.prepare(tags).bind(...args).first()
     const etag = stateTag(current?.tag)
     if (conditional.trim() === '*' || conditional.split(',').some(tag =>
       tag.trim().replace(/^W\//, '') === etag.slice(2))) {
@@ -82,10 +90,13 @@ async function state(request, db, owner) {
     }
   }
   // The body and tag must refer to the same snapshot, even after a concurrent write.
+  const rows = shared === null ? 'r.user_id=?' :
+    "(r.user_id=? AND r.kind IN ('attempt','bookmark','settings','profile')) OR " +
+    "(r.user_id=? AND r.kind IN ('course','test','question'))"
   const { results } = await db.prepare(
-    'SELECT t.tag, r.kind, r.id, r.payload, r.version, r.updated_at FROM app_state_tags t ' +
-    'LEFT JOIN app_records r ON r.user_id = t.user_id WHERE t.user_id = ? ORDER BY r.kind, r.id'
-  ).bind(owner).all()
+    'SELECT t.tag, r.kind, r.id, r.payload, r.version, r.updated_at FROM (' + tags + ') t ' +
+    'LEFT JOIN app_records r ON ' + rows + ' ORDER BY r.kind, r.id'
+  ).bind(...args, ...args).all()
   const records = results[0]?.id == null ? [] : results.map(record)
   return json({ records }, 200, { ETag: stateTag(results[0]?.tag) })
 }
@@ -93,6 +104,7 @@ async function state(request, db, owner) {
 // Student accounts can save only their personal study data. In particular,
 // a fabricated kind never produces edits, uploads or revisions.
 function validateStudent(student, kind, id, value) {
+  const canStudy = id => student.access?.permissions?.editCourses === true || student.courseIds.includes(id)
   const bad = () => { throw new InputError(400, 'Invalid study record.') }
   const string = (s, limit) => typeof s === 'string' && s.length <= limit
   const plain = x => x && typeof x === 'object' && !Array.isArray(x)
@@ -104,10 +116,10 @@ function validateStudent(student, kind, id, value) {
   }
   if (kind === 'settings' && id === 'preferences') {
     if (!['light','dark'].includes(value?.theme) || !integer(value.size, 500) || !value.size ||
-        (value.favorite && !student.courseIds.includes(value.favorite))) bad()
+        (value.favorite && !canStudy(value.favorite))) bad()
     return
   }
-  if (kind !== 'attempt' || !value || value.id !== id || !student.courseIds.includes(value.courseId)) {
+  if (kind !== 'attempt' || !value || value.id !== id || !canStudy(value.courseId)) {
     throw new InputError(403, 'This action requires access to the course.')
   }
   const n = value.ids?.length
@@ -125,7 +137,16 @@ function validateStudent(student, kind, id, value) {
   } else if (value.finishedAt !== null) bad()
 }
 
-async function putRecord(request, env, owner, kind, id, student) {
+// Bind permission to the authenticated credential revision in the write
+// itself. A concurrent suspension or demotion cancels a pending shared edit.
+function writeAccess(editor, shared) {
+  return editor ? {
+    sql: ' AND EXISTS (SELECT 1 FROM students WHERE id=? AND owner_id=? AND active=1 AND verifier IS NOT NULL AND revision=?)',
+    args: [editor.id, shared, editor.revision]
+  } : { sql: '', args: [] }
+}
+
+async function putRecord(request, env, owner, kind, id, student, editor = null) {
   const db = env.DB
   if (mime(request) !== 'application/json') throw new InputError(415, 'Expected application/json.')
   // Allow room for the envelope in addition to the value.
@@ -140,6 +161,10 @@ async function putRecord(request, env, owner, kind, id, student) {
   if (!Number.isSafeInteger(version) || version < 0 || version === Number.MAX_SAFE_INTEGER ||
       typeof value !== 'object' || Array.isArray(value)) {
     throw new InputError(400, 'Supply a nonnegative version and an object or null value.')
+  }
+  if (editor && (!validContent(kind, id, value) ||
+      !await validTarget(env, new URL(request.url).origin, kind, id, value))) {
+    throw new InputError(400, 'Check the course, test, question and linked images before saving.')
   }
   if (student) validateStudent(student, kind, id, value)
   if (kind === 'attempt' && value !== null && !validTiming(value)) {
@@ -163,15 +188,19 @@ async function putRecord(request, env, owner, kind, id, student) {
 
   // The version check and write must be a single statement. A null value leaves
   // its row in place so a stale offline create cannot resurrect a deletion.
+  const guard = writeAccess(editor, String(env.GITHUB_OWNER_ID))
   const row = version === 0
     ? await db.prepare('INSERT INTO app_records (user_id, kind, id, payload, version, updated_at) ' +
-        'VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(user_id, kind, id) DO NOTHING RETURNING ' + COLUMNS)
-      .bind(owner, kind, id, payload, Date.now()).first()
+        'SELECT ?, ?, ?, ?, 1, ? WHERE 1' + guard.sql + ' ON CONFLICT(user_id, kind, id) DO NOTHING RETURNING ' + COLUMNS)
+      .bind(owner, kind, id, payload, Date.now(), ...guard.args).first()
     : await db.prepare('UPDATE app_records SET payload = ?, version = version + 1, ' +
         'updated_at = max(updated_at + 1, ?) WHERE user_id = ? AND kind = ? AND id = ? AND version = ? ' +
-        'RETURNING ' + COLUMNS)
-      .bind(payload, Date.now(), owner, kind, id, version).first()
+        guard.sql + ' RETURNING ' + COLUMNS)
+      .bind(payload, Date.now(), owner, kind, id, version, ...guard.args).first()
   if (row) return json({ record: record(row) })
+  if (editor && !await db.prepare('SELECT 1 WHERE 1' + guard.sql).bind(...guard.args).first()) {
+    throw new InputError(403, 'Access changed. Sign in again to continue.')
+  }
   const latest = await db.prepare('SELECT ' + COLUMNS + ' FROM app_records WHERE user_id = ? AND kind = ? AND id = ?')
     .bind(owner, kind, id).first()
   return json({ error: 'This record changed. Reload the latest version before saving.', record: record(latest) }, 409)
@@ -199,7 +228,7 @@ function imageHeader(bytes, type) {
     data.getUint32(16, true) <= n - 20
 }
 
-async function image(request, db, owner, id) {
+async function image(request, db, owner, id, editor) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     throw new InputError(400, 'Expected an image UUID.')
   }
@@ -222,9 +251,10 @@ async function image(request, db, owner, id) {
   }
   const bytes = await boundedBody(request, IMAGE_BYTES)
   if (!imageHeader(bytes, contentType)) throw new InputError(415, 'Image header does not match its format.')
+  const guard = writeAccess(editor, owner)
   const saved = await db.prepare('INSERT INTO app_images (user_id, id, mime, data, created_at) ' +
-    'VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, id) DO NOTHING RETURNING id')
-    .bind(owner, id, contentType, bytes.buffer, Date.now()).first()
+    'SELECT ?, ?, ?, ?, ? WHERE 1' + guard.sql + ' ON CONFLICT(user_id, id) DO NOTHING RETURNING id')
+    .bind(owner, id, contentType, bytes.buffer, Date.now(), ...guard.args).first()
   if (!saved) throw new InputError(409, 'That image already exists. Use a new ID.')
   return json({ id, url: '/api/images/' + id, contentType, size: bytes.length }, 201)
 }
@@ -235,6 +265,8 @@ export async function api(request, env, userId, student = null) {
       throw new InputError(401, 'Sign in to continue.')
     }
     const owner = String(userId)
+    const editor = student?.access?.permissions?.editCourses === true ? student : null
+    const shared = editor ? String(env.GITHUB_OWNER_ID) : null
     const url = new URL(request.url)
     const origin = request.headers.get('Origin')
     if ((origin && origin !== url.origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
@@ -243,10 +275,10 @@ export async function api(request, env, userId, student = null) {
     const db = env.DB
     if (url.pathname === '/api/state') {
       if (request.method !== 'GET') return methodError('GET')
-      return await state(request, db, owner)
+      return await state(request, db, owner, shared)
     }
     const file = /^\/api\/images\/([^/]+)$/.exec(url.pathname)
-    if (file) return await image(request, db, owner, file[1])
+    if (file) return await image(request, db, shared ?? owner, file[1], editor)
     const match = /^\/api\/(state|versions)\/([^/]+)\/([^/]+)$/.exec(url.pathname)
     if (!match) throw new InputError(404, 'Route not found.')
     const [, action, kind, rawId] = match
@@ -257,13 +289,16 @@ export async function api(request, env, userId, student = null) {
     }
     if (action === 'state') {
       if (request.method !== 'PUT') return methodError('PUT')
+      if (editor && (VERSIONED.has(kind) || (kind === 'profile' && id === 'course-order'))) {
+        return await putRecord(request, env, kind === 'profile' ? owner : shared, kind, id, null, editor)
+      }
       return await putRecord(request, env, owner, kind, id, student)
     }
     if (!VERSIONED.has(kind)) throw new InputError(400, 'No version history for this record kind.')
     if (request.method !== 'GET') return methodError('GET')
     const { results } = await db.prepare('SELECT ' + COLUMNS +
       ' FROM app_versions WHERE user_id = ? AND kind = ? AND id = ? ORDER BY version DESC')
-      .bind(owner, kind, id).all()
+      .bind(shared ?? owner, kind, id).all()
     return json({ records: results.map(record) })
   } catch (error) {
     if (error instanceof InputError) return json({ error: error.message }, error.status)

@@ -106,16 +106,45 @@ export async function sessionClaims(request, env, pages) {
   return ownerClaims(env, pages, await verify(request, env, pages ? PAGES : SESSION))
 }
 
+const presets = new Map([
+  ['user', { manageUsers:false, editCourses:false, viewResults:false }],
+  ['editor', { manageUsers:false, editCourses:true, viewResults:false }],
+  ['admin', { manageUsers:true, editCourses:true, viewResults:true }]
+])
+
+// Canonicalize role presets and individual overrides at both write and read
+// boundaries. Unknown policy data must never confer access.
+export function accessPolicy(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !presets.has(value.role) ||
+      Object.keys(value).some(k => k !== 'role' && k !== 'permissions')) return undefined
+  const overrides = Object.hasOwn(value, 'permissions') ? value.permissions : {}
+  const permissions = { ...presets.get(value.role) }
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) return undefined
+  for (const [name, enabled] of Object.entries(overrides)) {
+    if (!Object.hasOwn(permissions, name) || typeof enabled !== 'boolean') return undefined
+    permissions[name] = enabled
+  }
+  if (value.role === 'user' && !Object.values(permissions).some(Boolean)) return null
+  return { role:value.role, permissions }
+}
+
 export async function sessionInfo(request, env, pages) {
   const decoded = await verify(request, env, pages ? PAGES : SESSION)
   if (decoded?.role === 'student') {
     if (pages || !decoded.credential || decoded.owner !== String(env.GITHUB_OWNER_ID)) return null
-    const row = await env.DB.prepare(`SELECT id, username, course_ids FROM students
+    const row = await env.DB.prepare(`SELECT id, username, course_ids, access_policy FROM students
       WHERE id=? AND owner_id=? AND revision=? AND active=1 AND verifier IS NOT NULL
       AND EXISTS(SELECT 1 FROM auth_sessions WHERE digest=? AND expires_at>?)`)
       .bind(decoded.id, decoded.owner, decoded.credential, decoded.digest, now()).first()
     if (!row) return null
     const user = { id: row.id, login: row.username, role: 'student', courseIds: JSON.parse(row.course_ids) }
+    if (row.access_policy !== null) {
+      user.access = accessPolicy(JSON.parse(row.access_policy))
+      if (!user.access) return null
+      // A role change while an administrative form is being saved must
+      // invalidate the write too. This value is never part of /api/session.
+      Object.defineProperty(user, 'revision', { value: decoded.credential })
+    }
     return { user, expiresAt: decoded.exp * 1000 }
   }
   const claims = await ownerClaims(env, pages, decoded)

@@ -62,7 +62,7 @@ export async function admin(request, env, url, pages) {
     return Response.json(result)
   }
   if (request.method !== 'PUT') return methodError()
-  if (!fresh(claims)) return error(403, 'Sign in again with GitHub to manage your admin password.')
+  if (!fresh(claims)) return error(403, 'Sign in again with GitHub to manage your owner password.')
   const body = await payload(request)
   if (body?.disable === true && Object.keys(body).length === 1) {
     await env.DB.prepare('DELETE FROM admin_login WHERE user_id = ?').bind(id).run()
@@ -74,7 +74,7 @@ export async function admin(request, env, url, pages) {
   const { username, salt, proof } = body
   const conflict = await env.DB.prepare('SELECT 1 FROM students WHERE owner_id=? AND username=? COLLATE NOCASE')
     .bind(id, username).first()
-  if (conflict) return error(409, 'Choose a username that is not already assigned to a student.')
+  if (conflict) return error(409, 'Choose a username that is not already assigned to a user.')
   const signature = await crypto.subtle.sign('HMAC', await verifierKey(env), input(id, username, salt, proof))
   const verifier = btoa(String.fromCharCode(...new Uint8Array(signature)))
   await env.DB.prepare(`INSERT INTO admin_login (user_id, username, salt, verifier, revision)

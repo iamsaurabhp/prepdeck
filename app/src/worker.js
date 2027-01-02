@@ -95,7 +95,7 @@ async function route(request, env, url, target, client) {
   if (path === '/auth/logout') return method === 'POST' ? logout(request, env, client) : wrongMethod()
   if (path.startsWith('/api/student/')) {
     if (!configured(env)) return problem(503, 'Sign-in is unavailable.')
-    if (client) return problem(403, 'Open the private study site to sign in as a student.')
+    if (client) return problem(403, 'Open the private study site to sign in with your invitation account.')
     return studentAuth(request, env, url)
   }
   if (path === '/api/admin' || path === '/api/admin/login') {
@@ -122,22 +122,31 @@ async function route(request, env, url, target, client) {
   const expected = request.headers.get('X-Prepdeck-User')
   if (expected !== null && expected !== user.id) return problem(401, 'Account changed. Please reload this tab.')
   const student = user.role === 'student'
+  const permissions = student ? user.access?.permissions : null
+  const editor = permissions?.editCourses === true
   if (path === '/api/students') {
-    if (student || user.id !== String(env.GITHUB_OWNER_ID)) return problem(403, 'Administrator access required.')
-    return classroom(request, env, url)
+    if (student ? !permissions?.manageUsers && !permissions?.viewResults : user.id !== String(env.GITHUB_OWNER_ID))
+      return problem(403, 'User management or results permission required.')
+    return classroom(request, env, url, user)
   }
   if (bank) {
     if (!read) return wrongMethod()
     if (!BANK.test(path)) return problem(404, 'File not found.')
-    return student ? studentBank(request, env, url, user, asset) : asset(env, request, url)
+    return student && !editor ? studentBank(request, env, url, user, asset) : asset(env, request, url)
   }
   if (student) {
+    // An editor may touch shared teaching material, never the owner's study
+    // profile. The data layer selects the scope for each permitted operation.
+    if (editor && (/^\/api\/(?:state|versions)\/(?:course|test|question)\/[A-Za-z0-9._:-]+$/.test(path) ||
+        path === '/api/state/profile/course-order' || path.startsWith('/api/images/'))) {
+      return api(request, env, user.id, user)
+    }
     if (path.startsWith('/api/images/') || path.startsWith('/api/versions/')) {
-      if (method !== 'GET') return problem(403, 'Students have read-only course access.')
+      if (method !== 'GET') return problem(403, 'Course editing permission required.')
       return studentShared(request, env, url, user)
     }
     if (!(path === '/api/state' || /^\/api\/state\/(?:attempt|bookmark|settings)\/[A-Za-z0-9._:-]+$/.test(path))) {
-      return problem(403, 'Students can only update their own progress and preferences.')
+      return problem(403, 'You may only change your own study data.')
     }
     return api(request, env, user.id, user)
   }
