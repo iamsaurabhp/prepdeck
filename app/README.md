@@ -14,7 +14,7 @@ Use the Pages link or append `#owner` to the Worker address and sign in with the
 
 ## Users and access
 
-The cloud owner signs in with **Owner**. Everyone invited, including Admins and Editors, signs in with **User**. The owner account is permanent and stays outside the user list.
+The cloud owner signs in with **Owner**. Everyone invited, including Admins and Editors, signs in with **User**. The owner appears first in their own user list as **Owner (You)**. This protected entry counts as an active account. It has no controls for changing roles, resetting the password, suspending access or removing the account. Use **Settings → Owner sign-in** to manage your own sign-in.
 
 | Role | Default access |
 | --- | --- |
