@@ -1,4 +1,5 @@
 import { api } from './api.js'
+import { bankFile } from './bank-paths.js'
 import { admin } from './admin.js'
 import { classroom, studentAuth } from './students.js'
 import { studentBank, studentShared } from './sharing.js'
@@ -6,7 +7,6 @@ import { callback, configured, exchange, login, logout, session, sessionInfo } f
 import { allowPages, pagesChallenge, pagesClient, pagesTarget, preflight } from './pages.js'
 
 const PUBLIC = /^\/(?:index\.html|[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:js|css|svg|webmanifest|woff2|png|wasm))?$/
-const BANK = /^\/bank\/(?:catalog\.json|(?:questions|solutions)\/[a-z0-9-]+\/\d{2,}\.json|images\/[0-9a-f]{64}\.(?:png|jpg|webp|gif))$/
 const CSP = [
   "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
   "font-src 'self'", "img-src 'self' data: blob:", "worker-src 'self'",
@@ -131,7 +131,7 @@ async function route(request, env, url, target, client) {
   }
   if (bank) {
     if (!read) return wrongMethod()
-    if (!BANK.test(path)) return problem(404, 'File not found.')
+    if (!bankFile(path.slice('/bank/'.length))) return problem(404, 'File not found.')
     return student && !editor ? studentBank(request, env, url, user, asset) : asset(env, request, url)
   }
   if (student) {
@@ -143,7 +143,9 @@ async function route(request, env, url, target, client) {
     }
     if (path.startsWith('/api/images/') || path.startsWith('/api/versions/')) {
       if (method !== 'GET') return problem(403, 'Course editing permission required.')
-      return studentShared(request, env, url, user)
+      // Only a validated, referenced upload can trigger this clean GET.
+      return studentShared(request, env, url, user, () =>
+        api(new Request(url.origin + path), env, String(env.GITHUB_OWNER_ID)))
     }
     if (!(path === '/api/state' || /^\/api\/state\/(?:attempt|bookmark|settings)\/[A-Za-z0-9._:-]+$/.test(path))) {
       return problem(403, 'You may only change your own study data.')

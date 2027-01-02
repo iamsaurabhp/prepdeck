@@ -1,7 +1,6 @@
 // Accept only the fields emitted by the content editor. The API separately
 // checks the caller's role, the record's identity and its parent in the bank.
-const diagram = /^images\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/
-const upload = /^\/api\/images\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+import { diagram, upload } from './bank-paths.js'
 const image = path => typeof path === 'string' && (diagram.test(path) || upload.test(path))
 const identifier = id => typeof id === 'string' && /^[a-zA-Z0-9_.:-]{1,200}$/.test(id) &&
   id !== '.' && id !== '..' && id !== 'prototype' && !(id in Object.prototype)

@@ -1,4 +1,5 @@
 import { baseCatalog } from './sharing.js'
+import { parseTestFile } from './bank-paths.js'
 
 // New records use a namespace distinct from every ID in the immutable bank.
 // Older custom IDs are valid only when the owner already has that record.
@@ -44,8 +45,8 @@ async function uploadsExist(env, ids) {
 
 async function source(env, origin, course, test, key) {
   const path = test[key + 'File']
-  if (!/^(questions|solutions)\/[a-z0-9-]+\/\d{2,}\.json$/.test(path) ||
-      !path.startsWith(key + '/' + course.id + '/')) return null
+  const file = parseTestFile(path)
+  if (!file || file.key !== key || file.courseId !== course.id) return null
   const response = await env.ASSETS.fetch(new Request(origin + '/bank/' + path, { redirect: 'manual' }))
   if (response.status !== 200) return null
   const data = await response.json()

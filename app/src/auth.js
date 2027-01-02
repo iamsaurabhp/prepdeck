@@ -1,4 +1,5 @@
 import { issueTicket, redeemTicket } from './pages.js'
+import { knownRole, rolePresets } from '../web/roles.js'
 
 // GitHub identifies the owner once. Only a short identity claim survives the callback.
 const SESSION = '__Host-quiz_session'
@@ -106,19 +107,13 @@ export async function sessionClaims(request, env, pages) {
   return ownerClaims(env, pages, await verify(request, env, pages ? PAGES : SESSION))
 }
 
-const presets = new Map([
-  ['user', { manageUsers:false, editCourses:false, viewResults:false }],
-  ['editor', { manageUsers:false, editCourses:true, viewResults:false }],
-  ['admin', { manageUsers:true, editCourses:true, viewResults:true }]
-])
-
 // Canonicalize role presets and individual overrides at both write and read
 // boundaries. Unknown policy data must never confer access.
 export function accessPolicy(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !presets.has(value.role) ||
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !knownRole(value.role) ||
       Object.keys(value).some(k => k !== 'role' && k !== 'permissions')) return undefined
   const overrides = Object.hasOwn(value, 'permissions') ? value.permissions : {}
-  const permissions = { ...presets.get(value.role) }
+  const permissions = { ...rolePresets[value.role] }
   if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) return undefined
   for (const [name, enabled] of Object.entries(overrides)) {
     if (!Object.hasOwn(permissions, name) || typeof enabled !== 'boolean') return undefined

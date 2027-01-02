@@ -1,6 +1,9 @@
 // A separately hosted Pages client is opt-in. Never derive the redirect from a request.
 export function pagesTarget(env, origin) {
-  if (env.PREPDECK_DIRECT_ONLY === 'true') return null
+  // Bindings can be JSON booleans or strings. Unknown values must not
+  // reactivate an old Pages origin after switching to direct sign-in.
+  const direct = env.PREPDECK_DIRECT_ONLY
+  if (direct !== undefined && direct !== false && direct !== 'false') return null
   if (typeof env.PAGES_URL !== 'string' || !env.PAGES_URL) return null
   try {
     const target = new URL(env.PAGES_URL)

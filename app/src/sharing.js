@@ -1,10 +1,8 @@
-import { api } from './api.js'
+import { diagram, parseTestFile, upload } from './bank-paths.js'
 
 const missing = () => Response.json({ error: 'File not found.' }, { status: 404 })
 const denied = () => Response.json({ error: 'Course editing permission required.' }, { status: 403 })
 const name = /^[a-zA-Z0-9_.:-]{1,200}$/
-const upload = /^\/api\/images\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
-const diagram = /^images\/[0-9a-f]{64}\.(?:png|jpg|webp|gif)$/
 const text = value => typeof value === 'string' ? value : ''
 const grants = user => new Set(user?.role === 'student' && Array.isArray(user.courseIds)
   ? user.courseIds.filter(id => typeof id === 'string' && name.test(id)) : [])
@@ -150,11 +148,11 @@ export async function studentBank(request, env, url, student, asset) {
     return json(request, { schemaVersion, courses, counts: { courses: courses.length, tests: tests.size }, sharedRecords })
   }
   if (!allowed.size || !url.pathname.startsWith('/bank/')) return missing()
-  const path = url.pathname.slice(6)
-  const testFile = /^(questions|solutions)\/([a-z0-9-]+)\/\d{2,}\.json$/.exec(path)
-  if (testFile && allowed.has(testFile[2])) {
+  const path = url.pathname.slice('/bank/'.length)
+  const testFile = parseTestFile(path)
+  if (testFile && allowed.has(testFile.courseId)) {
     const view = await library(env, url.origin, allowed, 'static')
-    const key = testFile[1]
+    const { key } = testFile
     const test = [...view.tests.values()].find(t => t[key + 'File'] === path)
     if (!test) return missing()
     const response = await asset(env, request, url)
@@ -208,7 +206,7 @@ async function prior(env, student, view, id) {
   return output
 }
 
-export async function studentShared(request, env, url, student) {
+export async function studentShared(request, env, url, student, readImage) {
   if (request.method !== 'GET') return denied()
   const allowed = grants(student)
   const image = upload.test(url.pathname)
@@ -225,9 +223,7 @@ export async function studentShared(request, env, url, student) {
   const references = r => hasImage(r, url.pathname)
   if (sharedRecords.some(references) ||
     (sharedRecords.length && (await prior(env, student, view)).some(references))) {
-    // Only a validated, referenced image UUID can reach the owner's image
-    // handler. No caller-controlled body, role or origin override gets forwarded.
-    return api(new Request(url.origin + url.pathname), env, String(env.GITHUB_OWNER_ID))
+    return readImage()
   }
   return missing()
 }
