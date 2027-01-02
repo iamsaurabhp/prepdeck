@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -14,16 +13,14 @@ const expected = [
   'manifest.webmanifest', 'mark.svg', 'newsreader.woff2', 'prepdeck.js', 'prepdeck_bg.wasm',
   'quiz.js', 'results.css', 'roles.js', 'students.css', 'students.js', 'style.css', 'sw.js', 'transport.js', 'ui.js',
 ]
-const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])
-
 function temporaryRoot(t) {
   const parent = realpathSync.native(tmpdir())
-  const root = mkdtempSync(join(parent, 'prepdeck-pages-'))
+  const root = mkdtempSync(join(parent, 'prepdeck-site-'))
   const created = lstatSync(root, { bigint: true })
   t.after(() => {
     const current = lstatSync(root, { bigint: true })
     assert.equal(dirname(root), parent)
-    assert.match(basename(root), /^prepdeck-pages-[A-Za-z0-9]{6}$/)
+    assert.match(basename(root), /^prepdeck-site-[A-Za-z0-9]{6}$/)
     assert.ok(current.isDirectory() && !current.isSymbolicLink())
     assert.equal(realpathSync.native(root), root)
     assert.ok(current.dev === created.dev && current.ino === created.ino && current.birthtimeNs === created.birthtimeNs)
@@ -35,40 +32,39 @@ function temporaryRoot(t) {
 // Keep fixtures independent from real course content, user data and the Rust toolchain.
 function fixture(t) {
   const root = temporaryRoot(t)
-  const output = join(root, '.local', 'pages')
   const write = (relative, text) => {
     const path = join(root, relative)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text)
   }
-  for (const f of ['assets', 'build-pages', 'local', 'db-backup', 'd1-local', 'config', 'configure-cloud']) {
-    const path = 'scripts/' + f + '.mjs'
-    mkdirSync(join(root, 'scripts'), { recursive: true })
+  const copy = path => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
     copyFileSync(join(import.meta.dirname, '..', path), join(root, path))
   }
-  write('src/bank-paths.js', readFileSync(join(import.meta.dirname, '../src/bank-paths.js')))
-  write('wrangler.jsonc', readFileSync(join(import.meta.dirname, '../wrangler.jsonc')))
+  for (const f of ['assets', 'build', 'verify-bank', 'bank-integrity', 'local', 'db-backup', 'd1-local', 'config', 'configure-cloud']) {
+    copy('scripts/' + f + '.mjs')
+  }
+  copy('src/bank-paths.js')
+  copy('wrangler.jsonc')
   write('package.json', '{"type":"module"}')
   write('src/api.js', 'export function api(){ return Response.json({records:[]}) }')
   write('migrations/0001.sql', 'CREATE TABLE quiz (id TEXT PRIMARY KEY);')
   write('fixture-bank/catalog.json', '{"private":"fixture"}')
-  for (const f of expected) write('web/' + f, 'public asset ' + f)
-  write('web/index.html', '<head><script src="./client-config.js"></script><script type="module" src="./app.js"></script>')
-  write('web/prepdeck_bg.wasm', wasm)
+  for (const f of expected) copy('web/' + f)
   for (const name of [
-    'web/client-config.js', 'web/local-credentials.js', 'web/not-public.wasm', 'web/questions/private.json',
+    'web/local-credentials.js', 'web/not-public.wasm', 'web/questions/private.json',
     'web/bank/catalog.json', 'web/answers.json', 'web/.dev.vars', 'dist/bank/solutions/private.json',
-    '.local/results.sqlite', '.local/pages/preexisting.sqlite', '.local/pages/bank/secret.json',
+    '.local/results.sqlite', 'fixture-bank/grading/course.json', 'fixture-bank/access/aa.json',
   ]) write(name, 'private marker')
   const run = (script, ...args) => execFileSync(process.execPath, ['--no-warnings', 'scripts/' + script + '.mjs', ...args], {
-    env: { ...process.env, PREPDECK_D1_ID:undefined, PREPDECK_PUBLIC_ORIGIN:undefined, PREPDECK_BANK_DIR:undefined },
+    env: { ...process.env, PREPDECK_D1_ID:undefined, PREPDECK_BANK_DIR:undefined },
     cwd: root, timeout: 15000, windowsHide: true, stdio: 'pipe', encoding: 'utf8',
   })
-  return { root, output, write, run, build: (...args) => run('build-pages', ...args) }
+  return { root, write, run }
 }
 
 test('the private cloud config resolves paths without changing source or copying unrelated settings', t => {
-  const { root, write, run, output, build } = fixture(t)
+  const { root, write, run } = fixture(t)
   const id = '01945678-1234-4567-89ab-0123456789ab'
   const source = join(root, 'wrangler.jsonc')
   const original = readFileSync(source, 'utf8')
@@ -78,7 +74,7 @@ test('the private cloud config resolves paths without changing source or copying
   assert.throws(() => run('configure-cloud'), /PREPDECK_D1_ID/)
   write('.local/.env', [
     'PREPDECK_D1_ID=' + id,
-    'PREPDECK_PUBLIC_ORIGIN=https://example.org',
+    'PAGES_URL=https://unused.example.org',
     'PREPDECK_BANK_DIR="private marker"',
     'UNRELATED_SETTING="private marker"'
   ].join('\n'))
@@ -87,84 +83,50 @@ test('the private cloud config resolves paths without changing source or copying
   const config = JSON.parse(generated)
   assert.equal(config.d1_databases[0].database_id, id)
   assert.equal(config.assets.run_worker_first, true)
+  assert.equal(config.vars.PREPDECK_DIRECT_ONLY, 'true')
+  assert.equal(Object.hasOwn(config.vars, 'PAGES_URL'), false)
   assert.equal(join(dirname(file), config.main), join(root,'src','worker.js'))
   assert.equal(join(dirname(file), config.assets.directory), join(root,'dist'))
   assert.equal(join(dirname(file), config.d1_databases[0].migrations_dir), join(root,'migrations'))
   assert.equal(readFileSync(source, 'utf8'), original)
   assert(!generated.includes('private marker') && !log.includes(id))
+})
+
+test('the Worker build generates a same-origin client, isolates bank data and refreshes the UI stamp', t => {
+  const { root, write, run } = fixture(t)
+  const dist = join(root, 'dist')
+  const read = path => readFileSync(join(dist,path),'utf8')
+  const build = () => run('build','--bank',join(root,'fixture-bank'))
+  const stamp = () => {
+    const match = /data-ui-version="([a-f0-9]{24})"/.exec(read('index.html'))
+    assert.ok(match)
+    return match[1]
+  }
+  const catalog = {
+    courses:[], counts:{courses:0,tests:0,questionEntries:0,uniqueQuestions:0,images:0}, note:'private marker'
+  }
+  write('fixture-bank/catalog.json', JSON.stringify(catalog))
+  write('web/client-config.js', 'private marker')
+  write('.local/.env', 'UNRELATED_SETTING="private marker"\n')
   build()
-  for (const name of expected) {
-    const bytes = readFileSync(join(output, name))
-    assert.ok(!bytes.includes('private marker') && !bytes.includes(id))
-  }
-  const launcher = () => readFileSync(join(output,'client-config.js'), 'utf8')
-  assert.match(launcher(), /https:\/\/example\.org/)
-  build('--api','https://override.example.org')
-  assert.match(launcher(), /https:\/\/override\.example\.org/)
-  build('--demo')
-  assert.doesNotMatch(launcher(), /example\.org/)
-})
+  assert.deepEqual(readdirSync(dist).sort(), [...expected,'bank'].sort())
+  assert.deepEqual(readdirSync(join(dist,'bank')).sort(), ['access','catalog.json','grading'])
+  assert.deepEqual(JSON.parse(read('bank/catalog.json')), catalog)
+  assert.equal(read('client-config.js'), "window.PREPDECK_API = '';\n")
+  for (const file of expected) assert.ok(!readFileSync(join(dist,file)).includes('private marker'),file)
 
-test('the public origin from local settings receives the same validation as the CLI', t => {
-  const { build, write } = fixture(t)
-  write('.local/.env', 'PREPDECK_PUBLIC_ORIGIN=https://example.org/private\n')
-  assert.throws(() => build(), /HTTPS origin/)
-})
-
-test('Pages uses a fixed, integrity-checked launcher without credentials or direct data access', t => {
-  const { output, build, write } = fixture(t)
-  build('--api', 'https://API.Example.ORG:443/')
-  const config = () => readFileSync(join(output, 'client-config.js'), 'utf8')
-  const html = readFileSync(join(output, 'index.html'), 'utf8')
-  const digest = createHash('sha256').update(config()).digest('base64')
-  assert.ok(html.includes('integrity="sha256-' + digest + '"'))
-  assert.ok(html.includes("script-src 'sha256-" + digest + "'"))
-  assert.ok(html.includes("connect-src 'none'"))
-  assert.ok(html.includes('href="https://api.example.org/#owner"'))
-  assert.doesNotMatch(html, /app\.js|<form|<input/)
-  assert.deepEqual(readdirSync(output).sort(), expected)
-  for (const f of expected) assert.ok(!readFileSync(join(output, f)).includes('private marker'))
-  assert.deepEqual(readFileSync(join(output, 'prepdeck_bg.wasm')), wasm)
-  write('.local/pages/stale.js', 'private marker')
-  build('--demo')
-  assert.equal(config(), "window.PREPDECK_API = '';\n")
-  assert.deepEqual(readdirSync(output).sort(), expected)
+  const before = stamp()
+  write('fixture-bank/catalog.json', JSON.stringify({...catalog,note:'changed bank'}))
+  build()
+  assert.equal(stamp(),before)
+  write('web/quiz.js', '// changed client module')
+  build()
+  assert.notEqual(stamp(),before)
+  const previous = read('index.html')
   write('web/prepdeck_bg.wasm', 'bad module')
-  assert.throws(() => build('--api', 'https://api.example.org'), /Wasm module/)
-  assert.deepEqual(readFileSync(join(output, 'prepdeck_bg.wasm')), wasm)
-})
-
-test('the public config refuses HTTP, credentials and disguised path, query or fragment components', t => {
-  const { output, build } = fixture(t)
-  build('--api', 'https://api.example.org:8443')
-  const invalid = [
-    'http://api.example.org', 'https://user:password@api.example.org', 'https://@api.example.org',
-    'https://api.example.org/private', 'https://api.example.org/..', 'https://api.example.org/%2e',
-    'https://api.example.org?key=private', 'https://api.example.org#private', 'https://api.example.org\\',
-    'https://api.example.org:65536', "https://api.example.org';alert(1)",
-  ]
-  for (const value of invalid) assert.throws(() => build('--api', value), /HTTPS origin/)
-  assert.throws(() => build(), /Supply --api/)
-  assert.throws(() => build('--api', 'https://example.org', '--demo'), /Supply --api/)
-  assert.ok(readFileSync(join(output, 'index.html'), 'utf8').includes('https://api.example.org:8443/#student'))
-})
-
-test('Pages forwards only known screens and never sends URL data to the sign-in site', t => {
-  const { output, build } = fixture(t)
-  build('--api','https://api.example.org')
-  const script = readFileSync(join(output,'client-config.js'),'utf8')
-  for (const hash of ['','#student','#owner','#students','#admin','#invite=invalid','#ticket=invalid','#random']) {
-    const window = {}
-    window.top = window
-    const removed = []
-    const location = { href:'https://owner.example.org/prepdeck/?legacy=1' + hash, hash,
-      replace(next){ this.destination = next } }
-    runInNewContext(script,{ window, location, URL, sessionStorage:{ removeItem:key=>removed.push(key) } })
-    const expected = ['#student','#students','#admin'].includes(hash) ? hash : '#owner'
-    assert.equal(location.destination, 'https://api.example.org/' + expected)
-    assert.deepEqual(removed, ['token','verifier'].map(key =>
-      'prepdeck:auth:https://api.example.org:https://owner.example.org/prepdeck/:' + key))
-  }
+  assert.throws(() => build())
+  assert.equal(read('index.html'),previous)
+  assert.ok(WebAssembly.validate(readFileSync(join(dist,'prepdeck_bg.wasm'))))
 })
 
 async function privatePort() {
@@ -176,41 +138,35 @@ async function privatePort() {
   return String(port)
 }
 
-test('local and project-path previews deliver Wasm with the right MIME type and keep private routes at root', async t => {
-  const { root, build, run, write } = fixture(t)
-  build('--demo')
-  write('.local/pages/unlisted.js', 'private marker')
-  for (const preview of [true, false]) {
-    const port = await privatePort()
-    const origin = 'http://127.0.0.1:' + port
-    const prefix = preview ? '/prepdeck/' : '/'
-    const args = ['--port', port, '--data', join(root, 'test-data'), '--bank', join(root, 'fixture-bank')]
-    if (preview) args.push('--pages-preview')
-    const get = (path, options) => fetch(origin + path, options)
-    run('local', '--start', ...args)
-    try {
-      const home = await get('/')
-      assert.equal(home.url, origin + prefix)
-      assert.match(home.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval'/)
-      assert.match(await home.text(), /client-config\.js/)
-      const module = await get(prefix + 'prepdeck_bg.wasm')
-      assert.equal(module.headers.get('content-type'), 'application/wasm')
-      await WebAssembly.compileStreaming(module)
-      assert.equal((await (await get('/api/session')).json()).local, true)
-      assert.deepEqual(await (await get('/bank/catalog.json')).json(), { private: 'fixture' })
-      const crossSite = { headers: { Origin: 'https://other.example.org' } }
-      assert.equal((await get(prefix, crossSite)).status, 200)
-      assert.equal((await get('/api/session', crossSite)).status, 403)
-      assert.equal((await get('/bank/catalog.json', crossSite)).status, 403)
-      if (preview) {
-        for (const path of ['/app.js', '/prepdeck/unlisted.js', '/prepdeck/api/session', '/prepdeck/bank/catalog.json']) {
-          assert.equal((await get(path)).status, 404)
-        }
-        assert.equal(await (await get(prefix + 'client-config.js')).text(), "window.PREPDECK_API = '';\n")
-      } else assert.equal((await get('/prepdeck/')).status, 404)
-    } finally {
-      run('local', '--stop', ...args)
+test('the local server delivers the app and Wasm at the root and protects unlisted and private files', async t => {
+  const { root, run } = fixture(t)
+  const port = await privatePort()
+  const origin = 'http://127.0.0.1:' + port
+  const args = ['--port', port, '--data', join(root, 'test-data'), '--bank', join(root, 'fixture-bank')]
+  const get = (path, options) => fetch(origin + path, options)
+  run('local', '--start', ...args)
+  try {
+    const home = await get('/')
+    assert.equal(home.url, origin + '/')
+    assert.match(home.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval'/)
+    assert.match(await home.text(), /client-config\.js/)
+    assert.match(await (await get('/client-config.js')).text(), /window\.PREPDECK_API\s*=\s*''/)
+    const module = await get('/prepdeck_bg.wasm')
+    assert.equal(module.headers.get('content-type'), 'application/wasm')
+    await WebAssembly.compileStreaming(module)
+    assert.equal((await (await get('/api/session')).json()).local, true)
+    assert.deepEqual(await (await get('/bank/catalog.json')).json(), { private: 'fixture' })
+    const crossSite = { headers: { Origin: 'https://other.example.org' } }
+    for (const path of ['/', '/index.html']) assert.equal((await get(path, crossSite)).status, 200)
+    for (const path of ['/api/session', '/bank/catalog.json', '/app.js', '/client-config.js']) {
+      assert.equal((await get(path, crossSite)).status, 403, path)
     }
+    for (const path of ['/local-credentials.js','/not-public.wasm','/questions/private.json','/answers.json',
+        '/.dev.vars','/.local/results.sqlite','/bank/grading/course.json','/bank/access/aa.json','/prepdeck/']) {
+      assert.equal((await get(path)).status, 404, path)
+    }
+  } finally {
+    run('local', '--stop', ...args)
   }
 })
 

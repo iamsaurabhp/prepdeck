@@ -10,7 +10,9 @@ The installed copy uses the folder recorded in `.local/bank-path.txt`. Keep the 
 
 ## Online sign-in
 
-Use the Pages link or append `#owner` to the Worker address and sign in with the configured GitHub account. Sessions last up to four hours. Sign out before leaving the computer and retry if the screen reports that sign-out was interrupted. In **Settings → Owner sign-in**, choose **Set up password**. Verify with GitHub first if prompted. Pick a username and a unique password of at least 15 characters. Use **Change password** to reset it or **Disable password** to return to GitHub only. Either action ends existing password sessions. Both sign-in methods use the same study history. The local Windows copy remains offline and opens without a login.
+Bookmark the Cloudflare Worker address on each device. The owner opens `/#owner` on that address and signs in with the configured GitHub account. Invited users follow their private invitation once, then return to `/#student`. Sessions last up to four hours. Sign out before leaving a shared computer. If sign-out is interrupted, reconnect and retry.
+
+To add a password for the owner, open **Settings → Owner sign-in → Set up password**. Verify with GitHub if prompted. Pick a username and a unique password of at least 15 characters. **Change password** and **Disable password** both end existing password sessions. GitHub and password sign-in open the same owner history. The local Windows copy opens offline without a login.
 
 ## Users and access
 
@@ -43,7 +45,8 @@ The server checks new scores against the questions and answers. The library incl
 - **Practice** lets you pick a course, topic, question pool and length. Check an answer to reveal the key and explanation. Checking locks that answer for the session. Your original option order is preserved.
 - **Mock exams** supports full tests, the diagnostic and custom sets. Choose **Custom mock** in the test menu to mix questions from the course. Change the minutes or use 0 for untimed. The defaults of 90 minutes and 75% are personal study settings.
 - **Scoring** gives one point for exactly the correct choices. Skipped questions count toward the total. Accuracy considers answered questions only. Your practice target is independent of any certification authority's scoring system.
-- **Timers** run from an absolute deadline even if the window closes. If the app is closed at expiry, it grades the saved answers the next time it opens. A flag belongs to an attempt. A bookmark is available from the main menu.
+- **Timers** keep running after you leave if pauses are disabled. Enable **Allow pauses** before starting to pause a mock exam. **Submit automatically** grades saved answers at expiry or when you reopen the app. Choose **Ask to continue in extra time** to decide at zero whether to submit or keep answering.
+- **Flags** mark questions within one attempt. **Bookmarks** remain available from the main menu.
 - **Analytics** shows coverage and topic scores. Practice filters include missed, saved, unanswered and due questions. Missed answers return after one day. Consecutive correct answers increase the interval to 3, 7, 14 and 30 days.
 - **Course manager** creates, edits, reorders and archives courses. Open **Tests**, then **Questions**, to edit a question, attach images or restore a version. Images you add can be PNG, JPEG, WebP or GIF up to 900 KB each. Edits go to the progress database. Old attempts retain the versions used at start. Keep the underlying question bank unchanged.
 
@@ -59,7 +62,7 @@ To include earlier reviews, select **Settings → Restore progress** and choose 
 
 ## Hosting
 
-The local version does not publish data. For cross-device access, follow [DEPLOY.md](DEPLOY.md). A single Cloudflare Worker serves the private bank, web interface and API together. GitHub is used for owner identification. GitHub Pages can host a public launcher that opens the private Worker. Sign-in and course data stay on the Worker address. Keep the private bank, builds, secrets and backups out of public repositories and public Pages deployments.
+For cross-device access, follow the [deployment guide](DEPLOY.md). One Cloudflare Worker serves the interface, private bank and API. Cloudflare D1 stores hosted progress, accounts and course edits. GitHub verifies the owner's identity. Keep the private bank, builds, secrets and backups out of public repositories.
 
 After setting up the cloud app, transfer any local history once with **Export progress** and **Restore progress**. From then on, use the same hosted address on each device. The local installation remains a separate profile.
 

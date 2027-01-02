@@ -1,17 +1,19 @@
 # Prepdeck
 
-[Open Prepdeck](https://iamsaurabhp.github.io/prepdeck/) · [User sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#student)
+[Open Prepdeck](https://quiz-study.iamsaurabhp-work.workers.dev/) · [User sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#student) · [Owner sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#owner)
 
 Prepdeck combines timed mock exams, focused practice, answer reviews and topic analytics. The owner can invite users, assign courses and grant permission to manage users, edit courses or view results. Sign in with **Owner** for the original account or **User** for any invited account, including Admins and Editors.
 
 ## Project layout
 
-The GitHub Pages link opens the dedicated Cloudflare Worker. Authentication, private study material and score verification stay on the Worker. Four-hour sessions can be revoked on sign-out. The [app](app/) directory contains the editable project, including the Rust and Leptos interface, JavaScript modules, Cloudflare Worker, D1 migrations, local SQLite launcher, tests and build scripts. Start with the [app guide](app/README.md) or [deployment guide](app/DEPLOY.md).
+One Cloudflare Worker serves the interface, authentication, private study materials and grading at the same address. D1 stores accounts and study progress. The Windows app runs locally with its own SQLite profile.
+
+All source lives in [app/](app/). The [app guide](app/README.md) covers local use, and the [deployment guide](app/DEPLOY.md) describes the Cloudflare setup. The Rust and Leptos interface, browser modules, Worker, D1 migrations and tests share one release.
 
 The private course bank, user records, account configuration and credentials are excluded. You need your own compatible study material and Cloudflare configuration to run an independent installation.
 
 ## Local development
 
-Run `npm ci` and `npm test` in `app/` with Node.js 24 or later. Build the public launcher with `npm run build:pages -- --api https://YOUR-WORKER.workers.dev` and copy the generated files from `app/.local/pages/` to the repository root. The private Worker build in `app/dist/` must stay out of Git.
+Run `npm ci` and `npm test` in `app/` with Node.js 24 or later. The tests use isolated fixtures. Keep private settings in `app/.local/` and generated Worker assets in `app/dist/`. Both directories are excluded from Git.
 
 The interface bundles [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Figtree](https://github.com/erikdkennedy/figtree) and DM Sans. See [font licenses](app/FONT-LICENSE.txt).

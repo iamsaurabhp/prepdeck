@@ -10,7 +10,6 @@
     "start": "node --no-warnings scripts/local.mjs",
     "build": "node scripts/build.mjs",
     "verify:bank": "node scripts/verify-bank.mjs",
-    "build:pages": "node scripts/build-pages.mjs",
     "build:rust": "node scripts/rust.mjs",
     "test": "node --test test/*.test.mjs",
     "config:cloud": "node scripts/configure-cloud.mjs",

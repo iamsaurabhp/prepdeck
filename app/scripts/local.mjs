@@ -8,13 +8,12 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { api } from '../src/api.js';
-import { app, web, pages, types, chooseBank, regular, webFile, bankFile, publicFile } from './assets.mjs';
+import { app, web, types, chooseBank, regular, bankFile, publicFile } from './assets.mjs';
 import { dailySnapshot, openLocalDatabase } from './db-backup.mjs';
 
 const { values } = parseArgs({ options: {
   port: { type: 'string', default: '8773' }, data: { type: 'string' }, bank: { type: 'string' },
   start: { type: 'boolean' }, stop: { type: 'boolean' },
-  'pages-preview': { type: 'boolean' },
 } });
 const port = Number(values.port);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid port.');
@@ -24,10 +23,7 @@ const host = '127.0.0.1:' + port;
 const origin = 'http://' + host;
 const bank = chooseBank(values.bank);
 const data = resolve(values.data ?? join(app, '.local'));
-const preview = values['pages-preview'];
-const siteRoot = preview ? pages : web;
-const prefix = preview ? '/prepdeck/' : '/';
-const instance = createHash('sha256').update(JSON.stringify(preview ? [app, data, bank, prefix] : [app, data, bank])).digest('hex');
+const instance = createHash('sha256').update(JSON.stringify([app, data, bank])).digest('hex');
 const control = join(data, 'local-control.key');
 const log = join(data, 'server.log');
 const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
@@ -35,8 +31,8 @@ const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 function preparePaths() {
-  if (!lstatSync(siteRoot).isDirectory()) throw new Error('The frontend must be a regular directory.');
-  regular(siteRoot, 'index.html');
+  if (!lstatSync(web).isDirectory()) throw new Error('The frontend must be a regular directory.');
+  regular(web, 'index.html');
   regular(bank, 'catalog.json');
   mkdirSync(data, { recursive: true });
   if (!lstatSync(data).isDirectory()) throw new Error('Expected a local data directory.');
@@ -75,7 +71,6 @@ async function start() {
   preparePaths();
   const fd = openSync(log, 'a', 0o600);
   const args = ['--no-warnings', import.meta.filename, '--bank', bank, '--data', data, '--port', String(port)];
-  if (preview) args.push('--pages-preview');
   const child = spawn(process.execPath, args, {
     cwd: app, stdio: ['ignore', fd, fd], windowsHide: true, detached: true,
   });
@@ -118,7 +113,7 @@ function serve() {
       const site = req.headers['sec-fetch-site'];
       // Browsers can mark a link opened from another application as cross-site.
       // Only the public HTML entry page may be reached this way.
-      const landing = read && ['/', prefix, prefix + 'index.html'].includes(req.url);
+      const landing = read && (req.url === '/' || req.url === '/index.html');
       if (req.headers.host !== host || !/^\/(?![\\/])/.test(req.url) ||
           (!landing && req.headers.origin !== undefined && req.headers.origin !== origin) ||
           (!landing && site !== undefined && site !== 'same-origin' && !(read && site === 'none')) ||
@@ -162,16 +157,11 @@ function serve() {
         return res.end(bytes);
       }
       if (!read) return problem(405, 'Unsupported method.');
-      if (preview && (path === '/' || path === '/prepdeck')) {
-        res.writeHead(302, { Location: prefix + url.search });
-        return res.end();
-      }
       const privateFile = path.startsWith('/bank/');
-      if (!privateFile && !path.startsWith(prefix)) return problem(404, 'File not found.');
-      const name = path === prefix ? 'index.html' : path.slice(privateFile ? 6 : prefix.length);
-      if (!(privateFile ? bankFile(name) : preview ? publicFile(name) : webFile(name))) return problem(404, 'File not found.');
+      const name = path === '/' ? 'index.html' : path.slice(privateFile ? '/bank/'.length : 1);
+      if (!(privateFile ? bankFile(name) : publicFile(name))) return problem(404, 'File not found.');
       let bytes;
-      try { bytes = await readFile(regular(privateFile ? bank : siteRoot, name)); }
+      try { bytes = await readFile(regular(privateFile ? bank : web, name)); }
       catch { return problem(404, 'File not found.'); }
       res.writeHead(200, { 'Content-Type': types[extname(name)], 'Content-Length': bytes.length });
       res.end(method === 'GET' ? bytes : undefined);
@@ -183,7 +173,7 @@ function serve() {
   server.on('close', () => DB.close());
   process.once('SIGTERM', () => server.close());
   process.once('SIGINT', () => server.close());
-  server.listen(port, '127.0.0.1', () => console.log('PrepDeck running at', origin + prefix));
+  server.listen(port, '127.0.0.1', () => console.log('PrepDeck running at', origin + '/'));
 }
 
 try {

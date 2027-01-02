@@ -23,6 +23,5 @@ const setting = key => (process.env[key] ?? settings[key] ?? '').trim() || undef
 
 export const config = Object.freeze({
   bank: setting('PREPDECK_BANK_DIR'),
-  origin: setting('PREPDECK_PUBLIC_ORIGIN'),
   databaseId: setting('PREPDECK_D1_ID')
 })

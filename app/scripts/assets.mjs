@@ -5,8 +5,8 @@ import { app, config } from './config.mjs';
 export { app };
 export { bankFile } from '../src/bank-paths.js';
 export const web = join(app, 'web');
-export const pages = join(app, '.local', 'pages');
-// GitHub Pages is public. Never use a recursive directory copy for this target.
+// Both the Worker build and local server use this explicit browser asset list.
+// The Worker generates its own blank client-config.js separately.
 export const publicAssets = Object.freeze([
   'index.html', 'style.css', 'account.css', 'account.js', 'focus.css', 'students.js', 'students.css', 'manifest.webmanifest', 'newsreader.woff2', 'dm-sans.woff2',
   'icon-192.png', 'icon-512.png', 'hero.svg', 'mark.svg',
