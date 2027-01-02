@@ -1,8 +1,8 @@
 import wasm, {mount_app,set_page,correct} from './prepdeck.js'
 import {prepare,signOut,split} from './transport.js'
 import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,closeStudy} from './data.js'
-import {pct,installGrader} from './engine.js'
-import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView} from './ui.js'
+import {pct,installGrader,timingState} from './engine.js'
+import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView,clock} from './ui.js'
 import {setup,openAttempt,summary,leaveQuiz,checkExpired,practiceSize} from './quiz.js'
 
 import {adminPanel,loginScreen,openAccount,prepareInvite} from './account.js'
@@ -175,7 +175,7 @@ async function go(page,opts={},hold=false) {
   if(expired())return
   if((student()&&['students','manage'].includes(page))||(store.session?.local&&page==='students'))return
   const current=++token
-  leaveQuiz()
+  leaveQuiz(view==='quiz'&&page!=='quiz'&&!hold)
   setMenu(false)
   document.body.classList.toggle('in-quiz',page==='quiz')
   view=page;options=opts
@@ -217,7 +217,7 @@ function dashboard(){
     if(!last.has(a.courseId))last.set(a.courseId,a.updatedAt||0)
     if(!a.score){
       if(!canStudy(a.courseId))continue
-      resume??={id:a.id,title:a.title,code:a.examCode||'',answered:Object.values(a.answers).filter(v=>v.length).length,total:a.ids.length}
+      resume??={id:a.id,title:a.title,paused:timingState(a).paused,position:a.position+1,code:a.examCode||'',answered:Object.values(a.answers).filter(v=>v.length).length,total:a.ids.length}
       continue
     }
     if(!latest.has(a.courseId))latest.set(a.courseId,pct(a.score.correct,a.score.total))
@@ -295,9 +295,14 @@ function historyView(root) {
   studyList(root,list,historyFilter,match,a=>{
       const count=Object.values(a.answers).filter(v=>v.length).length
       const detail=a.score?a.score.correct+' correct · '+a.score.wrong+' incorrect · '+a.score.skipped+' skipped':count+' of '+a.ids.length+' answered'
+      const time=timingState(a)
+      const status=time.paused?'Paused':a.timing?.overtime&&!time.remaining?'Extra time':'In progress'
+      const timing=a.imported||!a.deadline?'':a.score?
+        ' · '+clock(time.elapsed)+' active'+(time.extra?' · +'+clock(time.extra)+' extra':''):
+        ' · Q'+(a.position+1)+(time.paused?' · '+(time.remaining?clock(time.remaining)+' left':'+'+clock(time.extra)+' extra'):'')
       const open=canStudy(a.courseId)
       return `<div class="list-row"><div class="grow"><small>${e(a.examCode)} · ${a.mode==='practice'?'Practice':'Mock exam'} · ${a.imported?'Imported review':date(a.updatedAt,true)}</small><h3>${e(a.title)}</h3>
-      <small>${e(detail)}</small></div><div class="actions"><b class="pill">${a.score?pct(a.score.correct,a.score.total)+'%':'In progress'}</b>${open?btn(a.score?'result':'resume',a.score?'Results':'Resume','small',a.id):'<small>Course no longer shared</small>'}</div></div>`
+      <small>${e(detail+timing)}</small></div><div class="actions"><b class="pill">${a.score?pct(a.score.correct,a.score.total)+'%':status}</b>${open?btn(a.score?'result':'resume',a.score?'Results':'Resume','small',a.id):'<small>Course no longer shared</small>'}</div></div>`
   },'sessions')
 }
 const visibleBookmarks=()=>all('bookmark').filter(r=>canStudy(value('attempt',r.value.attemptId)?.courseId))
@@ -419,7 +424,8 @@ document.addEventListener('click',async ev=>{
       return await sync(true)
     }
     if(a==='warm')return go('practice',{courseId:$('#quick').value,quick:true})
-    if(a==='resume'||a==='result')return go(a==='resume'?'quiz':'result',{id})
+    if(a==='resume')return go('quiz',{id,resume:true})
+    if(a==='result')return go('result',{id})
     if(a==='savedQ') {
       const entry=value('bookmark',id)
       if(entry)return go('quiz',{id:entry.attemptId,bookmarkId:id})
@@ -505,7 +511,7 @@ async function main(){
     if(locked)return
     syncTimer=setInterval(()=>{
       if(document.hidden||!store.session?.user)return
-      const expired=attempts().some(a=>!a.score&&a.deadline&&a.deadline<=Date.now()&&!(view==='quiz'&&options.id===a.id))
+      const expired=attempts().some(a=>!a.score&&a.deadline&&timingState(a).expired&&!(view==='quiz'&&options.id===a.id))
       if(!expired&&!store.session.local&&window.navigator?.onLine===false)return
       if(waiting()||expired||Date.now()-previous>30000){previous=Date.now();sync()}
     },3000)

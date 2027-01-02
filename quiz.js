@@ -1,9 +1,11 @@
 import {icon,e,toast,confirm,modal,close,courseOptions,clock,date,busyButton} from './ui.js'
 import {store,courses,questions,coursePool,attempts,row,value,all,put,flush,loadAttempt,imageSource} from './data.js'
-import {score,pct,grade,shuffle,newAttempt,reviewMap} from './engine.js'
+import {score,pct,grade,shuffle,newAttempt,reviewMap,timingState,pauseAttempt,resumeAttempt} from './engine.js'
 
-let ticker, generation=0, clearFocus, clearLayout
-export function leaveQuiz(){
+let ticker, generation=0, clearFocus, clearLayout, suspendActive
+export function leaveQuiz(leaving=false){
+  if(leaving)suspendActive?.(false)
+  suspendActive=undefined
   clearFocus?.()
   clearLayout?.()
   clearLayout=undefined
@@ -21,7 +23,8 @@ function save(a) {
   return put('attempt',a.id,a)
 }
 function finishAttempt(a,qs){
-  a.finishedAt=Math.min(Date.now(),a.deadline||Infinity)
+  const end=a.deadline&&!a.timing?.overtime?a.deadline+(a.timing?.pausedMs||0):Infinity
+  a.finishedAt=Math.min(Date.now(),end)
   a.score=score(qs,a.answers)
   return save(a)
 }
@@ -31,7 +34,7 @@ export async function checkExpired(except) {
   checking=true
   let changed=false
   try{
-    for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&a.deadline<=Date.now()){
+    for(const a of attempts())if(a.id!==except&&!a.score&&a.deadline&&timingState(a).expired){
       if(store.session?.user?.role==='student'&&!store.catalog.courses.some(c=>c.id===a.courseId))continue
       try{
         const qs=await loadAttempt(a)
@@ -56,7 +59,12 @@ export async function setup(root,ui,mode,opts) {
   const standard=mock&&!custom
   const pool=standard?(active?await questions(active):[]):await coursePool(course)
   if(gen!==generation)return
-  const review=reviewMap(attempts().filter(a=>a.courseId===course.id))
+  const sessions=attempts().filter(a=>a.courseId===course.id)
+  const review=reviewMap(sessions)
+  const ongoing=sessions.find(a=>a.mode===mode&&!a.score&&!timingState(a).expired&&
+    (!mock||(a.testId??null)===(standard?active?.id:null)))
+  const settings=opts.timer||{}
+  const minutes=settings.minutes??course.minutes??90
   const filterTypes={
     all:['All questions',()=>true],
     missed:['Incorrect answers',q=>review.get(q.id)?.outcome==='wrong'],
@@ -65,7 +73,7 @@ export async function setup(root,ui,mode,opts) {
     saved:['Bookmarks',q=>!!value('bookmark',q.id)]
   }
   let busy=false
-  async function launch(qs,minutes,pass) {
+  async function launch(qs,minutes,pass,timing) {
     if(busy||!qs.length||gen!==generation)return
     busy=true
     try{
@@ -85,7 +93,7 @@ export async function setup(root,ui,mode,opts) {
       })
       const a=newAttempt({mode,courseId:course.id,examCode:course.examCode,testId:standard?active.id:null,
         title:standard?active.title:custom?course.examCode+' · Custom mock ('+qs.length+')':course.examCode+' · '+qs.length+' practice question'+(qs.length===1?'':'s'),
-        minutes,pass,questions:selected})
+        minutes,pass,timing,questions:selected})
       try{await save(a)}catch(err){
         // put() has already staged this exact attempt. Starting another timed
         // session on retry would leave this one running unseen in History.
@@ -112,13 +120,24 @@ export async function setup(root,ui,mode,opts) {
     ${!pool.length?`<p>${emptyCourse}</p>`:mock?`
     <label class="field">Test<select name="test">${tests.map(t=>`<option value="${e(t.id)}" ${!custom&&t.id===active.id?'selected':''}>${e(t.title)} · ${e(t.questionCount)} questions</option>`).join('')}<option value="mix" ${custom?'selected':''}>Custom mock · mix questions across tests</option></select></label>
     ${custom?poolFields:''}
-    <div class="grid2"><label class="field">Time limit (min)<input name="minutes" type="number" inputmode="numeric" required min="0" max="1440" value="${e(course.minutes??90)}"><small>0 for untimed</small></label>
-    <label class="field">Target score (%)<input name="pass" type="number" inputmode="numeric" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal goal</small></label></div>`:poolFields}
+    <div class="grid2"><label class="field">Time limit (min)<input name="minutes" type="number" inputmode="numeric" required min="0" max="1440" value="${e(minutes)}"><small>0 for untimed</small></label>
+    <label class="field">Target score (%)<input name="pass" type="number" inputmode="numeric" min="1" max="100" required value="${e(course.pass??75)}"><small>Personal goal</small></label></div>
+    <section class="timing-options" aria-label="Timing options" ${minutes>0?'':'hidden'}>
+      <label class="field">When time runs out<select name="overtime">
+        <option value="strict">Submit automatically</option>
+        <option value="extra" ${settings.overtime?'selected':''}>Ask to continue in extra time</option>
+      </select></label>
+      <label class="checkbox"><input type="checkbox" name="canPause" ${settings.canPause===false?'':'checked'}> Allow pauses</label>
+      <small id="timing-note"></small>
+    </section>`:poolFields}
+    ${ongoing?`<div class="resume-match"><div><strong>${timingState(ongoing).paused?'Paused':'In progress'} · Question ${ongoing.position+1}</strong>
+      <small>${countAnswered(ongoing)} of ${ongoing.ids.length} answered · ${e(date(ongoing.updatedAt,true))}</small></div>
+      <button type="button" class="btn" data-action="resume" data-id="${e(ongoing.id)}">Resume</button></div>`:''}
     ${pool.length?`<label class="checkbox"><input type="checkbox" name="randomize" ${standard?'':'checked'}> Shuffle questions</label>
     <div class="toolbar setup-launch"><small id="available" role="status"></small><button type="submit" class="btn primary">${mock?'Start mock exam':'Start practice'} ${icon('arrow')}</button></div>`:''}
   </form>
   <aside class="panel guide stack"><span class="stat-icon">${icon(mock?'clock':'spark')}</span><h2>${mock?'Exam mode':'Practice at your pace'}</h2>
-  ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>A timed exam keeps counting down when you leave. At expiry, your saved selections are graded.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
+  ${mock?'<p>Answers and explanations are revealed after submission. Select every correct choice for full credit.</p><p>Extra time counts up until you submit. Results separate active time, breaks and extra time.</p>':'<p>Check answers as you go, read the explanations and bookmark questions to revisit.</p><p>Missed questions are due for review after one day. Correct answers extend the interval.</p>'}
   <small>${store.session.local?'Progress saves to this computer.':'Progress syncs with your account.'}</small></aside></div>`
   const f=root.querySelector('form'),el=f.elements
   root.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
@@ -144,7 +163,22 @@ export async function setup(root,ui,mode,opts) {
     start.disabled=busy||!count
     f.querySelector('#available').textContent=count?count+(count===1?' question':' questions')+' available':'No matching questions. Change the filters.'
   }
-  if(mock)el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value})
+  function timerSettings(){
+    return {minutes:Number(el.minutes.value),overtime:el.overtime?.value==='extra',canPause:!!el.canPause?.checked}
+  }
+  if(mock){
+    const updateTiming=()=>{
+      const {minutes,overtime,canPause}=timerSettings()
+      f.querySelector('.timing-options').hidden=!(minutes>0)
+      f.querySelector('#timing-note').textContent=(canPause?
+        'Pause anytime. Leaving the exam also pauses it.':'The clock keeps running even if you leave.')+
+        (overtime?' At zero, submit or keep answering.':'')
+    }
+    el.minutes.oninput=updateTiming
+    if(el.canPause)el.canPause.onchange=el.overtime.onchange=updateTiming
+    updateTiming()
+    el.test.onchange=()=>ui.go(mode,{courseId:course.id,testId:el.test.value,timer:timerSettings()})
+  }
   if(!mock&&opts.topic&&domains.includes(opts.topic))el.topic.value=opts.topic
   if(!standard){
     el.topic.onchange=el.filter.onchange=update
@@ -162,7 +196,7 @@ export async function setup(root,ui,mode,opts) {
     const sorted=el.randomize.checked?shuffle(group):group
     const restore=busyButton(start,mock?'Starting exam…':'Starting practice…')
     try{
-      await launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75))
+      await launch(standard?sorted:sorted.slice(0,Number(el.size.value)),mock?Number(el.minutes.value):0,mock?Number(el.pass.value):(course.pass??75),mock?timerSettings():undefined)
     }finally{
       restore()
       if(gen===generation)update()
@@ -199,7 +233,7 @@ export async function openAttempt(root,ui,opts) {
   const qs=await loadAttempt(a)
   if(gen!==generation)return
   if(value('attempt',a.id)!==source)return openAttempt(root,ui,opts)
-  if(!a.score&&a.deadline&&a.deadline<=Date.now()){
+  if(timingState(a).expired){
     await finishAttempt(a,qs)
     if(gen===generation)return ui.go('result',{id:a.id})
     return
@@ -208,11 +242,17 @@ export async function openAttempt(root,ui,opts) {
   // Match the breakpoint at which the desktop navigator would stack below the quiz.
   const compact=window.matchMedia?.('(max-width: 1020px)')
   let i=opts.bookmarkId?Math.max(0,a.ids.indexOf(opts.bookmarkId)):opts.index??a.position
-  let submitting=false,focused=false,mapFilter='all'
+  let submitting=false,focused=false,mapFilter='all',continued=false,gate=''
+  const timed=!!a.deadline&&!readOnly
+  const canPause=timed&&a.timing?.canPause
+  const isExtra=state=>a.timing?.overtime&&state.remaining===0
+  const timerLabel=state=>isExtra(state)?'+'+clock(state.extra):clock(state.remaining)
+  const timerHTML=(id,state)=>`<span class="pill time${isExtra(state)?' overtime':''}" title="${isExtra(state)?'Extra time':'Time remaining'}">${icon('clock')} <b id="${id}" role="timer">${timerLabel(state)}</b></span>`
+  const gateFor=state=>!timed?'':state.paused?'pause':isExtra(state)&&!continued?'limit':''
   const isChecked=q=>readOnly||a.checked.includes(q.id)
   // Focus mode belongs to this view. It never changes a session or its deadline.
   function exitOnEscape(ev){
-    if(submitting||ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
+    if(submitting||gate||ev.key!=='Escape'||ev.defaultPrevented||ev.repeat||document.querySelector('dialog[open]'))return
     ev.preventDefault()
     toggleFocus()
   }
@@ -231,7 +271,7 @@ export async function openAttempt(root,ui,opts) {
     }
     render()
     window.scrollTo(0,0)
-    root.querySelector('[data-q="focus"]').focus({preventScroll:true})
+    root.querySelector('[data-q="focus"]')?.focus({preventScroll:true})
   }
   function current(){
     if(gen!==generation)return false
@@ -249,6 +289,42 @@ export async function openAttempt(root,ui,opts) {
     save(a).catch(err=>toast(err.message))
     // put() stages synchronously, so rapid clicks never wait for the network.
     source=value('attempt',a.id)
+  }
+  // Pause replaces the question and any open diagram or navigator.
+  // Only transitions need a durable write. Timer ticks never write.
+  function suspend(show=true){
+    if(!canPause||submitting||gen!==generation||a.timing.pausedAt!=null)return
+    const latest=value('attempt',a.id)
+    if(latest!==source&&JSON.stringify(latest)!==JSON.stringify(source))return
+    if(!pauseAttempt(a))return
+    persist()
+    if(show)showGate()
+  }
+  function showGate(){
+    root.querySelector('.focus-map[open]')?.close()
+    if(document.querySelector('#modal')?.open)close()
+    render()
+    window.scrollTo(0,0)
+    root.querySelector('.exam-break h2')?.focus({preventScroll:true})
+  }
+  function resume(){
+    if(!resumeAttempt(a))return
+    persist()
+    render()
+    window.scrollTo(0,0)
+    root.querySelector('.exam-break h2,.question-position')?.focus({preventScroll:true})
+  }
+  function breakView(state){
+    const paused=state.paused
+    return `<section class="panel stack exam-break" aria-labelledby="break-title">
+      <small>${e(a.examCode)} · Question ${i+1} of ${qs.length}</small>
+      <h2 id="break-title" tabindex="-1">${paused?'Exam paused':'Time is up'}</h2>
+      <div class="break-clock">${timerHTML('timer',state)}<span>${isExtra(state)?'Extra time':'Time left'}</span></div>
+      <p>${countAnswered(a)} of ${qs.length} answered. ${paused?'The clock is stopped. You can close the app and resume later.':'Your answers are saved. Extra time is counting up and will appear in your results.'}</p>
+      <div class="actions">${paused?`<button type="button" class="btn primary" data-q="resume-time">${icon('play')} Resume exam</button>
+      <button type="button" class="btn" data-action="home">Save &amp; exit</button>`:`<button type="button" class="btn primary" data-q="continue">Continue in extra time</button>
+      <button type="button" class="btn" data-q="finish">Submit now</button>`}</div>
+    </section>`
   }
   function move(id){
     if(!Number.isInteger(id)||id<0||id>=qs.length||id===i)return
@@ -288,7 +364,7 @@ export async function openAttempt(root,ui,opts) {
         ${inDialog?'<button type="button" class="btn small" data-q="close-map">Close</button>':''}</div></div>
        <div class="bar"><i style="width:${progress}%"></i></div>
        <div data-map>${questionGrid()}</div>
-       ${inDialog&&!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="map-timer" role="timer">${clock(a.deadline-Date.now())}</b></span>`:''}`
+       ${inDialog&&timed?timerHTML('map-timer',timingState(a)):''}`
   }
   function revealCurrent(){
     // The panel is independently scrollable. Never move the learner away
@@ -299,11 +375,13 @@ export async function openAttempt(root,ui,opts) {
     if(item.bottom>box.bottom-3||item.top<box.top+3)grid.scrollTop+=item.top-box.top-(box.height-item.height)/2
   }
   function render(){
+    const state=timingState(a)
+    gate=gateFor(state)
+    if(gate){root.innerHTML=breakView(state);return}
     const q=qs[i], selected=a.answers[q.id]||[],checked=isChecked(q),status=grade(q,selected)
     const marked=a.flagged.includes(q.id),saved=!!value('bookmark',q.id)
     const last=i===qs.length-1
     const picked=k=>selected.includes(k)
-    const left=a.deadline?clock(a.deadline-Date.now()):'Untimed'
     const answered=countAnswered(a),progress=pct(answered,qs.length)
     const useMap=focused||compact?.matches
     const position=`Question ${e(i+1)} / ${qs.length}`
@@ -312,8 +390,9 @@ export async function openAttempt(root,ui,opts) {
        ${!checked&&a.mode==='practice'?`<button type="button" data-q="check" class="btn primary" ${selected.length===q.key.length?'':'disabled'}>Check answer</button>`:''}
        <button type="button" data-q="${last?(readOnly?'return':'finish'):'next'}" class="btn ${checked||a.mode==='mock'?'primary':''}">${last?(readOnly?'Results':'Submit'):!checked&&!selected.length&&a.mode==='practice'?'Skip':'Next'} ${icon('arrow')}</button></div></div>`
     root.innerHTML=`<div class="toolbar quiz-head"><div class="row"><button type="button" class="btn ghost small" ${readOnly?'data-q="return"':'data-action="home"'} title="${back}">${icon('back')}<span>${back}</span></button><b>${e(a.examCode)} · ${readOnly?'Review':a.mode==='mock'?'Mock exam':'Practice'}</b></div>
-      <div class="actions">${!readOnly&&a.deadline?`<span class="pill time">${icon('clock')} <b id="timer" role="timer">${left}</b></span>`:''}
-      <button type="button" class="btn small" data-q="focus" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
+      <div class="actions">${timed?timerHTML('timer',state):''}
+      ${canPause?`<button type="button" class="btn small" data-q="pause" title="Pause exam" aria-label="Pause exam">${icon('pause')}<span>Pause</span></button>`:''}
+      <button type="button" class="btn small" data-q="focus" aria-label="${focused?'Exit focus':'Focus mode'}" ${focused?'aria-keyshortcuts="Escape" title="Exit focus mode (Esc)"':''}>${focused?icon('close')+' Exit focus <kbd aria-hidden="true">Esc</kbd>':icon('expand')+' Focus mode'}</button>
       ${readOnly||last?'':'<button type="button" class="btn small" data-q="finish">Finish</button>'}</div>
       ${useMap?`<div class="bar" role="progressbar" aria-label="Questions answered" aria-valuenow="${answered}" aria-valuemax="${qs.length}"><i style="width:${progress}%"></i></div>`:''}</div>
       <div class="quiz-grid"><div class="panel stack quiz-main">
@@ -337,10 +416,10 @@ export async function openAttempt(root,ui,opts) {
     if(!useMap&&i>0)window.requestAnimationFrame?.(revealCurrent)
   }
   async function finish(auto=false) {
-    if(submitting||readOnly)return
+    if(submitting||readOnly||a.timing?.pausedAt!=null)return
     if(!auto&&!await confirm('Finish this session?',countAnswered(a)+' of '+qs.length+' questions answered. Your score and review will be saved.','Submit answers'))return
-    if(submitting||!current())return
-    if(!readOnly&&a.deadline&&Date.now()>=a.deadline)auto=true
+    if(submitting||!current()||a.timing?.pausedAt!=null)return
+    if(timingState(a).expired)auto=true
     submitting=true;clearInterval(ticker)
     root.querySelector('.focus-map[open]')?.close()
     if(auto){close();toast('Time is up. Your saved answers were graded.')}
@@ -353,16 +432,37 @@ export async function openAttempt(root,ui,opts) {
     // Save & exit is delegated to the page. Don't allow that handler to
     // leave before an expired attempt has been graded or after a conflict.
     if(submitting||!current()){ev.preventDefault();return}
-    if(!readOnly&&a.deadline&&Date.now()>=a.deadline){
+    const state=timingState(a)
+    if(state.expired){
       ev.preventDefault()
       return finish(true)
     }
+    const cmd=ev.target.closest('button')?.dataset.q
+    if(gateFor(state)!==gate){
+      ev.preventDefault()
+      showGate()
+      return
+    }
+    if(gate==='pause'){
+      if(cmd==='resume-time')resume()
+      return
+    }
+    if(gate==='limit'){
+      if(cmd==='finish')return finish()
+      if(cmd==='continue'){
+        continued=true
+        render()
+        root.querySelector('.question-position')?.focus({preventScroll:true})
+      }
+      return
+    }
+    if(cmd==='pause')return suspend()
     const img=ev.target.closest('[data-diagram]')
     if(img) {
       const dialog=modal(`<div class="stack"><div class="toolbar"><b>Diagram</b><button type="button" class="btn small">Close</button></div><img class="zoomed" ${imageSource(img.dataset.diagram)} alt="Enlarged study diagram"></div>`)
       dialog.querySelector('button').onclick=close;return
     }
-    const q=qs[i],b=ev.target.closest('button'),cmd=b?.dataset.q
+    const q=qs[i],b=ev.target.closest('button')
     if(cmd==='focus')return toggleFocus()
     if(cmd==='jump'){
       const map=root.querySelector('.focus-map')
@@ -435,15 +535,38 @@ export async function openAttempt(root,ui,opts) {
     render()
   }
   compact?.addEventListener?.('change',changeLayout)
-  clearLayout=()=>compact?.removeEventListener?.('change',changeLayout)
-  render()
-  if(!readOnly&&a.deadline)ticker=setInterval(()=>{
-    const left=a.deadline-Date.now()
-    if(left<=0)return finish(true)
-    const span=root.querySelector('#timer')
-    if(span)span.textContent=clock(left)
-    const mapTimer=root.querySelector('#map-timer')
-    if(mapTimer)mapTimer.textContent=clock(left)
+  const hide=()=>{if(document.hidden)suspend()}
+  const onPageHide=()=>suspend()
+  if(canPause){
+    suspendActive=suspend
+    document.addEventListener?.('visibilitychange',hide)
+    window.addEventListener?.('pagehide',onPageHide)
+  }
+  clearLayout=()=>{
+    compact?.removeEventListener?.('change',changeLayout)
+    document.removeEventListener?.('visibilitychange',hide)
+    window.removeEventListener?.('pagehide',onPageHide)
+  }
+  // A later sync can reopen this view with the same route options. Consume
+  // Resume once so it cannot undo a pause made on a different device.
+  const enter=opts.resume
+  if(enter)opts.resume=false
+  if(canPause&&enter&&a.timing.pausedAt!=null&&!document.hidden)resume()
+  else render()
+  if(canPause&&document.hidden)suspend()
+  if(timed)ticker=setInterval(()=>{
+    if(gen!==generation||submitting||gate==='pause')return
+    const state=timingState(a)
+    if(state.expired)return finish(true)
+    if(gateFor(state)!==gate){
+      if(current())showGate()
+      return
+    }
+    const label=timerLabel(state)
+    for(const id of ['#timer','#map-timer']){
+      const span=root.querySelector(id)
+      if(span&&span.textContent!==label)span.textContent=label
+    }
   },500)
 }
 export async function summary(root,ui,opts) {
@@ -459,8 +582,9 @@ export async function summary(root,ui,opts) {
   const shortfall=target===null?0:Math.max(0,target-s.correct)
   const result=a.imported?label(a.originalPassed?'correct':'skipped',a.originalResult):
     target===null?'':label(shortfall?'skipped':'correct',shortfall?'Below practice target':'Target reached')
+  const time=timingState(a)
   const session=a.imported?'Imported review · Attempt '+e(a.originalAttempt):
-    (a.mode==='mock'?'Mock exam':'Practice')+' · '+date(a.finishedAt,true)+' · '+clock(a.finishedAt-a.createdAt)+' elapsed'
+    (a.mode==='mock'?'Mock exam':'Practice')+' · '+date(a.finishedAt,true)+' · '+clock(time.elapsed)+(a.deadline?' active':' elapsed')
   // Keep original question positions for navigation, even when a filter hides rows.
   const rows=qs.map((q,index)=>{
     const status=s.outcomes[q.id],domain=q.domain||'Uncategorized'
@@ -490,6 +614,11 @@ export async function summary(root,ui,opts) {
         <div class="row">${result}<span>${s.correct} of ${s.total} correct${a.pass==null?'':' · Target '+e(a.pass)+'%'}</span></div>
       </div>
     </div>
+    ${a.deadline&&!a.imported?`<div class="result-timing">
+      <span>Limit <b>${clock(time.limit)}</b></span>
+      ${a.timing?.overtime?`<span class="${time.extra?'over-limit':''}">Extra time <b>${clock(time.extra)}</b></span>`:''}
+      ${time.pauseMs?`<span>Paused <b>${clock(time.pauseMs)}</b></span>`:''}
+    </div>`:''}
     <div class="result-metrics">${metrics.map(([key,n,symbol])=>`<button type="button" data-result-filter="${key}" aria-controls="answer-review"
       class="result-metric result-${key}" ${n?'':'disabled'}>
       <span>${icon(symbol)}${names[key]}</span><b>${e(n)}</b>

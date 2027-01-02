@@ -1,4 +1,5 @@
 import {request, storageScope} from './transport.js'
+import {validTiming} from './engine.js'
 import {store, row, flush, waiting, json, courses, originalQuestionIds} from './data.js'
 
 // Deliberately exclude bundled course material, credentials, and other local storage.
@@ -121,6 +122,7 @@ function attempt(a){
   const ids=new Set(a.ids)
   check(integer(a.position)&&a.position<a.ids.length&&integer(a.createdAt))
   for(const t of [a.updatedAt,a.finishedAt,a.deadline])if(t!=null)check(integer(t)&&t<8640000000000000)
+  check(validTiming(a),'Invalid mock exam timing in this backup.')
   check(a.pass==null||Number.isFinite(a.pass)&&a.pass>=0&&a.pass<=100)
   for(const group of [a.flagged,a.checked])check(Array.isArray(group)&&group.every(i=>ids.has(i)))
   check(object(a.answers)&&object(a.revisions||{}))

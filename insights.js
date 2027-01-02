@@ -1,5 +1,5 @@
 import { attempts, courses, courseIndex, store } from './data.js'
-import { pct, reviewMap, summarize } from './engine.js'
+import { pct, reviewMap, summarize, timingState, validTiming } from './engine.js'
 import { clock, loadingView } from './ui.js'
 
 let selectedCourse = ''
@@ -9,6 +9,17 @@ const when = a => a.imported ? 'Imported review' : date.format(a.finishedAt)
 const type = a => a.mode === 'practice' ? 'Practice' : 'Mock exam'
 const percent = (n, d) => d ? pct(n, d) + '%' : '—'
 const rate = a => percent(a.score.correct, a.score.total)
+
+function sessionTime(a) {
+  if (a.imported || !Number.isSafeInteger(a.createdAt) || a.createdAt <= 0 ||
+      !Number.isSafeInteger(a.finishedAt) || a.finishedAt < a.createdAt || !validTiming(a)) return ''
+  if (!a.timing) return ' · ' + clock(a.finishedAt - a.createdAt)
+  const {elapsed, extra, pauseMs} = timingState(a)
+  const parts = ['Active&nbsp;' + clock(elapsed)]
+  if (extra > 0) parts.push('Overtime&nbsp;' + clock(extra))
+  if (pauseMs > 0) parts.push('Paused&nbsp;' + clock(pauseMs))
+  return '<br>' + parts.join(' · ')
+}
 
 function scoresCard(done, {e, icon}) {
   // Keep the most recent six on one scale. A single submission has no trend.
@@ -40,12 +51,10 @@ function bindScores(root, done, {go, icon, e}) {
   const detail = root.querySelector('.insight-detail')
   function show(index) {
     const a = latest[index], s = a.score
-    const elapsed = !a.imported && a.createdAt && a.finishedAt >= a.createdAt
-      ? ' · ' + clock(a.finishedAt - a.createdAt) : ''
     const target = !a.imported && a.pass != null ? `<span>Target ${e(a.pass)}%</span>` : ''
     bars.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)))
     detail.innerHTML = `<div class="insight-session">
-      <div><small>${type(a)} · ${when(a)}${elapsed}</small><h3>${e(a.title)}</h3></div>
+      <div><small>${type(a)} · ${when(a)}${sessionTime(a)}</small><h3>${e(a.title)}</h3></div>
       <div class="insight-score"><strong>${rate(a)}</strong>${target}</div>
     </div>
     <div class="insight-split" aria-hidden="true">

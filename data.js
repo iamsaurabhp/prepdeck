@@ -161,7 +161,11 @@ async function drain(only) {
     if(!r||pending.get(key)!==r)continue
     let result
     try {
-      result=await json('/api/state/'+key,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:r.value,version:r.version})})
+      const body=JSON.stringify({value:r.value,version:r.version})
+      // A small last answer or pause can finish uploading after a mobile tab closes.
+      // The account-scoped draft is retained until the server acknowledges the write.
+      const keepalive=r.kind==='attempt'&&body.length<48000&&new TextEncoder().encode(body).length<48000
+      result=await json('/api/state/'+key,{method:'PUT',headers:{'Content-Type':'application/json'},body,keepalive})
     } catch(err) {
       if(closing)throw err
       // Retrying unchanged validation failures on every heartbeat would

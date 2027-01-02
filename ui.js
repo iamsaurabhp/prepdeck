@@ -15,7 +15,7 @@ const shapes={
   edit:'m4 16 12-12a2 2 0 0 1 4 4L8 20l-5 1z M14 6l4 4',
   trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   image:'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M17 8h.1',
-  play:'M6 4v16l14-8z', menu:'M4 6h16M4 12h16M4 18h16',
+  pause:'M8 5v14M16 5v14', play:'M6 4v16l14-8z', menu:'M4 6h16M4 12h16M4 18h16',
   spark:'m13 2-9 12h7l-1 8 10-12h-8z',
   cal:'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h1m4 0h1m-6 3h1',
   flag:'M5 21V4q4-2 8 0t7 0v10q-4 2-8 0t-7 0',
