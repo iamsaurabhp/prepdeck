@@ -24,6 +24,20 @@ struct Resume {
     code: String,
     answered: u32,
     total: u32,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    position: u32,
+}
+
+impl Resume {
+    fn progress(&self) -> String {
+        let mut label = format!("{} of {} answered", self.answered, self.total);
+        if (1..=self.total).contains(&self.position) {
+            label.push_str(&format!(" · Q{}", self.position));
+        }
+        label
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -154,6 +168,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resume_progress_accepts_legacy_and_paused_sessions() {
+        let mut a: Resume = serde_json::from_str(
+            r#"{"id":"x","title":"Mock","code":"KCNA","answered":3,"total":64}"#
+        ).unwrap();
+        assert!(!a.paused);
+        assert_eq!(a.progress(), "3 of 64 answered");
+        a.paused = true;
+        a.position = 4;
+        assert_eq!(a.progress(), "3 of 64 answered · Q4");
+        a.position = 65;
+        assert_eq!(a.progress(), "3 of 64 answered");
+    }
+
+    #[test]
     fn quick_options_distinguish_matching_codes_and_respect_the_available_count() {
         let row = |title: &str,count| IndexedCourse::new(Course {
             id:title.into(), code:"CKA".into(), title:title.into(), instructor:"Ana".into(),
@@ -277,11 +305,15 @@ fn quick_options(index: &[IndexedCourse], size: u32) -> Vec<(String, String, u32
 
 fn study_action(data: Dashboard, index: StoredValue<Vec<IndexedCourse>>, filtered: Memo<Vec<usize>>) -> impl IntoView {
     let body = if let Some(a) = data.resume {
+        let progress = a.progress();
         view!{
             <div class="session-copy">
-              <div class="session-kicker">"Continue studying"</div>
+              <div class="session-kicker" class:paused=a.paused
+                style:display=a.paused.then_some("block") style:margin-bottom=a.paused.then_some("3px")>
+                {if a.paused {"Exam paused"} else {"Continue studying"}}
+              </div>
               <h2>{if a.title.contains(&a.code) {a.title} else {format!("{} · {}",a.code,a.title)}}</h2>
-              <p>{format!("{} of {} answered",a.answered,a.total)}</p>
+              <p>{progress}</p>
               <div class="bar" role="progressbar" aria-label="Session progress"
                 aria-valuenow=a.answered.to_string() aria-valuemax=a.total.to_string()>
                 <i style:width=format!("{}%",percent(a.answered.into(),a.total.into()))></i>
