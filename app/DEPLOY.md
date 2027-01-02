@@ -1,4 +1,4 @@
-# Deploy Prepdeck for an administrator and invited students
+# Deploy Prepdeck for an owner and invited users
 
 The Cloudflare Worker hosts sign-in, study data, grading and the Rust/WebAssembly interface on one dedicated origin. GitHub Pages can link to that origin. The Windows copy uses its own local SQLite profile.
 
@@ -35,7 +35,7 @@ npx.cmd wrangler whoami
 
 Check the account and Worker name in `wrangler.jsonc` before deploying. The default Worker and database are both named `quiz-study`. For a **new database only**, run `npx.cmd wrangler d1 create quiz-study --update-config=false`. Replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc` with the database UUID. Keep the binding named `DB`.
 
-For an existing installation, reuse its UUID and export a backup first. Apply [all pending migrations](https://developers.cloudflare.com/d1/reference/migrations/), including `0006.sql` for revocable sessions. This migration adds a table and an expiry index. Deploy the new Worker after migration. Everyone must sign in again once. Stored accounts, assignments and results are retained.
+For an existing installation, reuse its UUID and export a backup first. Apply [all pending migrations](https://developers.cloudflare.com/d1/reference/migrations/), including `0006.sql` for session revocation and `0007.sql` for roles. Deploy the new Worker after migration. Migration 0007 adds two fields without rewriting an existing login, invitation, assignment or score. Existing invited accounts remain regular users.
 
 ```powershell
 npx.cmd wrangler d1 migrations apply quiz-study --remote
@@ -59,30 +59,30 @@ npx.cmd wrangler secret put SESSION_SECRET
 npx.cmd wrangler secret put APP_ORIGIN
 ```
 
-Open the Worker URL with `#owner` to sign in as the administrator. Leave `PAGES_URL` unset. Keep `PREPDECK_DIRECT_ONLY` set to the string `true` in the Worker configuration. This also disables access from a previously configured separate frontend.
+Open the Worker URL with `#owner` to sign in as the owner. Leave `PAGES_URL` unset. Keep `PREPDECK_DIRECT_ONLY` set to the string `true` in the Worker configuration. This also disables access from a previously configured separate frontend.
 
 ### Sessions
 
 All sign-in methods use a secure HTTP-only cookie with a four-hour lifetime on the Worker. D1 stores only a session digest and its expiry for revocation. The app locks the display on expiry and before attempting to sign out. If a network failure interrupts sign-out, reconnect and retry before leaving a shared device. Unsynced drafts are specific to the account and browser profile. Use a private browser profile for study.
 
-### Optional admin password
+### Optional owner password
 
-Apply migration 0004 before deploying this version. The new table starts empty and stays outside the progress API and exports. The owner can add, rotate or disable a password in **Settings → Admin sign-in** within ten minutes of GitHub sign-in. There is no default password or public registration. The URL fragment `#admin` opens these settings.
+Apply migration 0004 before deploying this version. The new table starts empty and stays outside the progress API and exports. The owner can add, rotate or disable a password in **Settings → Owner sign-in** within ten minutes of GitHub sign-in. There is no default password or public registration. The URL fragment `#admin` opens these settings.
 
 The browser uses PBKDF2-HMAC-SHA256 with a random salt and 600,000 iterations. Treat the derived proof as a credential. Use HTTPS and keep request bodies out of logs. D1 stores a keyed verifier with a key derived from the Worker session secret. After rotating that secret, sign in with GitHub and set a new password. Password sessions last four hours and are checked against the current credential revision. Five failed attempts in a five-minute window pause password sign-in until the window ends. GitHub stays available.
 
-### Student accounts
+### Invited accounts
 
-The private build generates a diagram access index and compact grading data under `dist/bank/`. Keep both under Worker control. Students can only use assigned courses. When a student starts or submits a session, the server validates question membership and revisions. It recomputes the final score independently. Practice material still includes the explanations and answers. Each invitation works once and expires in 48 hours. Keep request bodies and invitation links out of logs. Changing the session secret also requires resetting passwords.
+The private build generates the diagram access index and grading data under `dist/bank/`. Keep them under Worker control. Each invitation works once and expires in 48 hours. Keep request bodies and links out of logs. Changing the session secret also requires resetting passwords.
 
-Student accounts only have read access to assigned courses. Keep the owner's numeric GitHub ID stable. Changes to account access revoke existing sessions. The local launcher continues to use a single offline learner.
+Keep the owner's numeric GitHub ID stable. The owner controls roles in **Users → Access**. Review the [permissions and their scope](README.md#users-and-access) before delegating account resets or full-library editing. A change of access invalidates the affected person's sessions. The Worker checks course membership and verifies submitted scores. The Windows launcher continues to use one offline profile.
 
 ## 4. Publish the optional GitHub Pages launcher
 
 1. Run `npm.cmd run build:pages -- --api https://quiz-study.example.workers.dev` with your actual Worker origin. HTTPS is required. Keep the OAuth callback and `APP_ORIGIN` on the Worker.
 2. Inspect `.local/pages/` before publication. Only public assets and the launcher belong there. Keep the private bank, database, grading keys, secrets, exports, dependencies and build directories out of Git.
 3. Copy the contents of `.local/pages/` to the Pages repository root. Keep sanitized source under `app/` and exclude it in `_config.yml`. In GitHub Pages settings, select deployment from `main` and `/(root)`.
-4. The launcher opens the configured Worker for sign-in and does not accept a custom destination. It forwards only the owner, student, student directory and admin preferences screens. It discards incoming query parameters and removes the old tab's sign-in credentials. Do not forward invitation links through Pages.
+4. The launcher opens the configured Worker for sign-in and does not accept a custom destination. It forwards only the owner, user, directory and owner preferences screens. It discards incoming query parameters and removes the old tab's sign-in credentials. Do not forward invitation links through Pages.
 
 For a **local path check only**, run `npm.cmd run build:pages -- --demo` and then `node --no-warnings scripts/local.mjs --pages-preview --port 18848`. Visit `http://127.0.0.1:18848/prepdeck/` and press Ctrl+C in the terminal to stop. This uses the local SQLite profile. Rebuild with `--api` before publishing.
 

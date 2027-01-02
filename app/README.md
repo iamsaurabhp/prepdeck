@@ -1,6 +1,6 @@
 # Prepdeck
 
-Prepdeck is an invite-only study app for an administrator and their students. The Windows version runs offline and uses one local SQLite database for every browser on this PC. The cloud build uses the same interface with Cloudflare D1 and supports GitHub or an optional password for the administrator and separate passwords for invited students.
+Prepdeck is an invite-only study app. The cloud version uses Cloudflare D1, a single owner and separate accounts for invited users. The Windows version runs offline and shares one local SQLite profile between browsers on the same PC.
 
 ## Open the app
 
@@ -10,16 +10,29 @@ The installed copy uses the folder recorded in `.local/bank-path.txt`. Keep the 
 
 ## Online sign-in
 
-Use the Pages link or append `#owner` to the Worker address and sign in with the configured GitHub account. Sessions last up to four hours. Sign out before leaving the computer and retry if the screen reports that sign-out was interrupted. In **Settings → Admin sign-in**, choose **Set up password**. Verify with GitHub first if prompted. Pick a username and a unique password of at least 15 characters. Use **Change password** to reset it or **Disable password** to return to GitHub only. Either action ends existing password sessions. Both sign-in methods use the same study history. The local Windows copy remains offline and opens without a login.
+Use the Pages link or append `#owner` to the Worker address and sign in with the configured GitHub account. Sessions last up to four hours. Sign out before leaving the computer and retry if the screen reports that sign-out was interrupted. In **Settings → Owner sign-in**, choose **Set up password**. Verify with GitHub first if prompted. Pick a username and a unique password of at least 15 characters. Use **Change password** to reset it or **Disable password** to return to GitHub only. Either action ends existing password sessions. Both sign-in methods use the same study history. The local Windows copy remains offline and opens without a login.
 
-## Invite students
+## Users and access
 
-1. Sign in as the administrator and select **Students → Invite student**. Choose a unique username and select only courses you have permission to share. New accounts start without course access. **Select all** grants all listed courses when you submit. With a search active, **Select matches** and **Clear matches** affect only the visible courses.
-2. Copy the private link and send it individually. Each one-time invitation expires after 48 hours. The student opens it on the private Worker and chooses a password of at least 15 characters. If another account is signed in on the Worker, sign out there first.
-3. The student can return via **Student** on the login page. Each profile has its own practice history, bookmarks, settings and analytics. The administrator can see aggregate scores and the ten most recent results under **Students → Results**. The server verifies new student scores against the assigned questions and their answer keys. Students receive study material with solutions, so these results are for self-study.
-4. **Courses** changes access and ends the previous session. **Suspend** blocks the account and cancels an outstanding invitation. **Restore** re-enables an enrolled account. **Reset password** replaces the previous login with a new one-time link and preserves history. Nobody can recover a password from the admin screen.
+The cloud owner signs in with **Owner**. Everyone invited, including Admins and Editors, signs in with **User**. The owner account is permanent and stays outside the user list.
 
-Course edits appear on the student’s next page load. A student can only review questions while the associated course is available. Sharing grants access to that course’s questions and solutions. A student can save content they have already seen. Export progress and the offline database refer to the owner's own profile, separate from student accounts.
+| Role | Default access |
+| --- | --- |
+| User | Study assigned courses, review answers and keep personal progress. |
+| Editor | Study and edit the entire shared library, including tests, questions, images and explanations. |
+| Admin | Editor access plus invitations, course assignments, sign-in resets, suspension and results for regular users. |
+| Owner | All controls, including role changes, individual permissions, elevated accounts and owner sign-in. |
+
+1. In **Users → Invite user**, enter a unique username. Select a role and any courses to share. A new User starts with no courses. **Select matches** and **Clear matches** only affect the filtered list.
+2. Send the private link directly to the intended person. It works once and expires in 48 hours. They choose a password of at least 15 characters on the private site.
+3. Open **Users → Access** next to a person to change courses or roles. Only the owner can assign roles or change **Permissions**. Pick the role first. Choosing a different role resets its three permissions to the defaults. Save changes and ask the person to sign in again.
+4. **Save & issue invite** replaces a pending invitation or a login set up by a delegated manager when granting elevated access. Send the replacement privately. **Suspend** blocks sign-in and cancels pending invitations. A password reset preserves study history.
+
+**Edit courses** covers all existing and future courses. Removing this permission restores saved course assignments. Course changes are shared, while course ordering, answers, settings and bookmarks belong to the signed-in profile. Only share material you have permission to share.
+
+**Manage users** is a trusted permission that includes password resets. Delegated managers can manage only regular users. Without **Edit courses**, they can assign only their own courses and manage only people whose assignments fit within that set. **View results** shows aggregate scores and the ten most recent completed sessions. Only the owner can see results for elevated accounts.
+
+The server checks new scores against the questions and answers. The library includes solutions for self-study. Users can save content they have already viewed.
 
 ## Study
 
