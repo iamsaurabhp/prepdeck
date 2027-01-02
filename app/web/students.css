@@ -18,6 +18,8 @@
 .student-summary h3{font-weight:720}
 .student-summary .grow>.row{gap:8px;margin-bottom:3px}
 .student-summary .student-state{padding:4px 8px;font-size:12px}
+.owner-row .student-state{gap:4px;white-space:nowrap}
+.owner-row .student-state .icon{height:14px;width:14px}
 .student-metrics{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
 .student-row .actions:empty,.student-metrics:empty{display:none}
 .student-metrics div{width:100%;text-align:center;border-left:1px solid var(--line)}

@@ -31,6 +31,42 @@ const custom = access => grantKeys.some(k => roles[access.role][k] !== access.pe
 const editable = (person, viewer) => viewer.manageUsers && person.id !== viewer.id &&
   !person.locked && (viewer.owner || !elevated(accessFor(person)))
 
+function metrics(courses, scores) {
+  return `<div class="student-metrics">
+    ${courses != null ? `<div><small>Courses</small><b>${e(courses)}</b></div>` : ''}
+    ${scores ? `<div><small>Completed</small><b>${e(scores.completed ?? 0)}</b></div>
+    <div><small>Overall score</small><b>${scores.accuracy == null ? '—' : e(scores.accuracy) + '%'}</b></div>` : ''}
+  </div>`
+}
+
+// The owner is the authenticated profile, never an invitation record. Keep
+// this summary separate from list indexes and every account-change action.
+function ownerRow(login) {
+  let completed = 0, correct = 0, total = 0
+  for (const {kind, value} of store.rows.values()) {
+    if (kind !== 'attempt' || !value?.score) continue
+    completed++
+    correct += value.score.correct
+    total += value.score.total
+  }
+  const accuracy = total ? Math.round(100 * correct / total) : null
+  return `<article class="student-row owner-row" aria-labelledby="directory-owner owner-role">
+    <div class="student-summary">
+      <div class="row">
+        <span class="avatar" aria-hidden="true">${e(login[0].toUpperCase())}</span>
+        <div class="grow"><div class="row"><h3 id="directory-owner">${e(login)}</h3>
+          <span class="pill student-state"><svg class="icon" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3 4 6v6c0 4 4 8 8 9 4-1 8-5 8-9V6L12 3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>
+          </svg>Protected</span></div>
+          <small><strong id="owner-role">Owner (You)</strong> · Full access</small>
+        </div>
+      </div>
+      ${metrics('All', {completed, accuracy})}
+    </div>
+  </article>`
+}
+
 function row(s, index, available, viewer) {
   const manage = editable(s, viewer)
   const scores = viewer.viewResults && Array.isArray(s.results)
@@ -50,11 +86,8 @@ function row(s, index, available, viewer) {
           <small><strong>${roles[access.role].name}${custom(access) ? ' (custom)' : ''}</strong>${hint ? ' · ' + e(hint) : ''}</small>
         </div>
       </div>
-      <div class="student-metrics">
-        ${showCourses ? `<div><small>Courses</small><b>${access.permissions.editCourses ? 'All' : s.courseIds.filter(id => available.has(id)).length}</b></div>` : ''}
-        ${scores ? `<div><small>Completed</small><b>${e(s.completed ?? 0)}</b></div>
-        <div><small>Overall score</small><b>${s.accuracy == null ? '—' : e(s.accuracy) + '%'}</b></div>` : ''}
-      </div>
+      ${metrics(showCourses ? (access.permissions.editCourses ? 'All' :
+        s.courseIds.filter(id => available.has(id)).length) : null, scores ? s : null)}
     </div>
     <div class="actions">
       ${manage ? button('access', icon('settings') + ' Access') : ''}
@@ -294,7 +327,9 @@ export async function students(root, ui) {
   const viewer = { id:actor?.id, owner, manageUsers:owner || permissions.manageUsers,
     viewResults:owner || permissions.viewResults }
   const available = new Set(courses.map(c => c.id))
-  const enrolled = list.filter(s => s.active && s.enrolled).length
+  const self = owner && actor?.login && !store.session.local ? ownerRow(actor.login) : ''
+  const count = list.length + (self ? 1 : 0)
+  const enrolled = list.filter(s => s.active && s.enrolled).length + (self ? 1 : 0)
   const pending = list.filter(s => s.active && !s.enrolled && s.inviteExpiresAt > Date.now()).length
   const description = owner ? 'Choose a role, adjust individual permissions and assign courses. Only the owner can grant elevated access.' :
     viewer.manageUsers ? 'Invite regular users, manage their sign-in and assign courses. Ask the owner to change roles or permissions.' :
@@ -304,9 +339,9 @@ export async function students(root, ui) {
       <h2>${viewer.manageUsers ? 'Invite-only access' : 'User results'}</h2><p class="muted">${description}</p>
     </div></div>${viewer.manageUsers ? button('create', icon('plus') + ' Invite user', 'primary') : ''}</div>
     <section class="panel stack student-directory">
-      <div class="toolbar"><div class="row"><h2>User list</h2><span class="pill">${list.length}</span></div>
+      <div class="toolbar"><div class="row"><h2>User list</h2><span class="pill">${count}</span></div>
         <div class="actions"><small>${enrolled} active${viewer.manageUsers ? ' · ' + pending + ' pending' : ''}</small>${button('refresh', icon('sync') + ' Refresh')}</div></div>
-      ${list.length ? `<div>${list.map((s,i) => row(s, i, available, viewer)).join('')}</div>` :
+      ${count ? `<div>${self}${list.map((s,i) => row(s, i, available, viewer)).join('')}</div>` :
         `<div class="empty"><span class="avatar">${people}</span><h3>No users yet</h3><p class="muted">${viewer.manageUsers ? 'Invite your first user to share courses.' : 'Results will appear here when users complete their sessions.'}</p></div>`}
     </section>`
 
