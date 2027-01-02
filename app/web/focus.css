@@ -55,6 +55,32 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
   .map-filters span{font-size:14px}
 }
 
+/* The launch row moves as the form scrolls. Keep status messages at
+   the top while choosing a test, away from both launch actions. */
+body:not(.in-quiz):has(.setup-launch) #toast{
+  top:calc(9px + env(safe-area-inset-top,0px));bottom:auto;
+  padding:9px 14px;font-size:14px;transition-property:opacity,transform
+}
+.builder select{text-overflow:ellipsis}
+@media(min-width:1021px){
+  .builder .timing-options:not([hidden]){
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:4px 18px
+  }
+  .builder #timing-note{grid-column:1/-1}
+  .builder .setup-launch{
+    position:sticky;bottom:0;z-index:2;background:var(--panel);
+    border-top:1px solid var(--line);padding-block:12px
+  }
+  .builder form:has(.setup-launch){padding-bottom:4px}
+}
+@media(min-width:1021px) and (max-height:920px){
+  .builder form{gap:12px;padding:18px 22px}
+  .builder .field{gap:4px}
+  .builder .segmented{padding:3px}
+  .builder .segmented button{padding-block:7px}
+  .builder .timing-options{padding-block:9px}
+  .builder .resume-match{padding-block:8px}
+}
 /* A single-column quiz uses the same question map as focus mode. */
 @media(max-width:1020px){
   .builder,.quiz-grid{grid-template-columns:minmax(0,1fr)}
@@ -64,7 +90,7 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
   .builder .pool-fields{grid-template-columns:minmax(0,1fr) min(32%,148px)}
   .builder .field :is(select,input[type=number]){
     width:100%;font-size:16px;padding:7px 10px;min-height:42px;
-    scroll-margin-bottom:calc(86px + env(safe-area-inset-bottom,0px))
+    scroll-margin-bottom:calc(var(--dock-height,env(safe-area-inset-bottom,0px)) + 86px)
   }
   .builder .segmented{padding:3px}
   .builder .segmented button{min-height:40px;padding:6px 2px}
@@ -73,12 +99,15 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
   .builder .guide .stat-icon{display:none}
   .builder .guide h2{font-size:17px}
   .builder .guide.stack p{font-size:14px;line-height:1.45;margin:0}
+  /* Paint within the panel at rest and when anchored above the dock. */
   .builder .setup-launch,.quiz-main>.quiz-actions{
     position:sticky;bottom:0;z-index:3;gap:8px;flex-wrap:nowrap;
     background:var(--panel);border-top:1px solid var(--line);
     padding:9px 0 max(9px,env(safe-area-inset-bottom,0px))
   }
   .builder .setup-launch small{min-width:0;line-height:1.3}
+
+  body.in-quiz:has(.quiz-actions) #toast{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
   .builder .setup-launch .btn{flex-shrink:0;max-width:64%;min-height:44px}
   .in-quiz .view{gap:10px}
   .in-quiz .quiz-head{
@@ -158,7 +187,7 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
 .resume-match strong,.resume-match small{display:block}
 .resume-match strong{font-size:14px}
 .resume-match .btn{min-height:44px}
-.exam-break{max-width:530px;margin:clamp(6px,9vh,80px) auto 0;width:100%}
+.exam-break{overflow-wrap:anywhere;max-width:530px;margin:clamp(6px,9vh,80px) auto 0;width:100%}
 .exam-break h2{font-size:clamp(26px,4vw,36px);line-height:1.1}
 .exam-break h2:focus{outline:none}
 .exam-break p{max-width:43ch;line-height:1.55;color:var(--label)}

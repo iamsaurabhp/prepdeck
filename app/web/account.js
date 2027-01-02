@@ -59,17 +59,17 @@ export async function prepareInvite(root) {
     const token = takeInvite()
     if (!token) return false
     sessionStorage.removeItem(nextKey())
-    entry(root, 'Student invitation', '', inlineLoading('Checking your invitation…'))
+    entry(root, 'User invitation', '', inlineLoading('Checking your invitation…'))
     const { username } = await inspectInvite(token)
     entry(root, 'Set your password', '', `
       <form method="post" class="stack">
-        <label class="field">Student username<input name="username" autocomplete="username" readonly value="${e(username)}"></label>
+        <label class="field">Username<input name="username" autocomplete="username" readonly value="${e(username)}"></label>
         ${passwordField('New password', 'password', true)}
         ${passwordField('Confirm password', 'repeat', true)}
         <small>Use a unique password with 15–256 characters.</small>
         <button type="submit" class="btn primary">Save password and sign in ${icon('arrow')}</button>
       </form>
-      <p class="entry-help muted">Only you and your admin can see your results.</p>
+      <p class="entry-help muted">The owner and people with results access can see your scores.</p>
       <a href="./" class="entry-cancel">Cancel</a>`)
     toggles(root)
     const form = root.querySelector('form')
@@ -94,7 +94,7 @@ export async function prepareInvite(root) {
       } finally { password.value = repeat.value = '' }
     }
   } catch (err) {
-    entry(root, 'Student invitation', 'We couldn’t open this invitation.', returnLink, err.message)
+    entry(root, 'User invitation', 'We couldn’t open this invitation.', returnLink, err.message)
   }
   return true
 }
@@ -102,7 +102,7 @@ export async function prepareInvite(root) {
 function passwordLogin(root, student) {
   const part = root.querySelector('.password-entry')
   part.innerHTML = `<form method="post" class="stack">${userField()}${passwordField('Password', 'password', false)}
-    <button type="submit" class="btn primary">${student ? 'Student sign-in' : 'Admin sign-in'} ${icon('arrow')}</button>
+    <button type="submit" class="btn primary">${student ? 'User sign-in' : 'Owner sign-in'} ${icon('arrow')}</button>
     </form>${student ? '' : '<div class="divider">or</div>'}`
   part.hidden = false
   toggles(part)
@@ -146,12 +146,12 @@ export async function loginScreen(root, configured, error) {
   const setup = accountRoute()
   if (setup) sessionStorage.setItem(nextKey(), 'settings')
   else sessionStorage.removeItem(nextKey())
-  const studentButton = `<a class="btn primary" href="${e(studentLink())}" rel="noreferrer">Student sign-in ${icon('arrow')}</a>`
-  entry(root, setup ? 'Admin sign-in' : 'Sign in',
+  const studentButton = `<a class="btn primary" href="${e(studentLink())}" rel="noreferrer">User sign-in ${icon('arrow')}</a>`
+  entry(root, setup ? 'Owner sign-in' : 'Sign in',
     setup ? 'Verify your GitHub account to manage your password.' : '', `
     ${setup ? '' : `<div class="account-mode" role="group" aria-label="Choose account type">
-      <button type="button" data-mode="student">Student</button>
-      <button type="button" data-mode="admin">Admin</button></div>`}
+      <button type="button" data-mode="student">User</button>
+      <button type="button" data-mode="admin">Owner</button></div>`}
     <div class="password-entry" hidden></div>
     <button class="btn primary" id="owner-login">${github} Sign in with GitHub</button>
     <div class="entry-help muted"></div>`, error)
@@ -187,10 +187,10 @@ export async function loginScreen(root, configured, error) {
       if (pages) {
         part.innerHTML = studentButton
         part.hidden = false
-        help.textContent = 'Continue to the private study site to enter your username and password. New students need an invitation from the admin.'
+        help.textContent = 'Continue to the private study site to enter your username and password. New users need an invitation.'
       } else {
         passwordLogin(root, true)
-        help.textContent = 'New here? Open your invitation link. For a password reset, ask your admin for a new link.'
+        help.textContent = 'New here? Open your invitation link. For a password reset, ask the owner for a new link.'
       }
       return
     }
@@ -199,7 +199,7 @@ export async function loginScreen(root, configured, error) {
       const { salt } = await json('/api/admin')
       if (request !== selection) return
       if (!salt) {
-        help.innerHTML = 'To add a username and password, open <b>Settings → Admin sign-in</b> after signing in.'
+        help.innerHTML = 'To add a username and password, open <b>Settings → Owner sign-in</b> after signing in.'
         return
       }
       passwordLogin(root, false)
@@ -217,12 +217,12 @@ export async function loginScreen(root, configured, error) {
 const save = body => json('/api/admin', { method:'PUT', headers:{ 'Content-Type':'application/json' },
   body:JSON.stringify(body), redirect:'error' })
 export async function adminPanel(panel, scroll = false, success = '') {
-  panel.innerHTML = '<h2>Admin sign-in</h2>' + inlineLoading('Checking sign-in options…')
+  panel.innerHTML = '<h2>Owner sign-in</h2>' + inlineLoading('Checking sign-in options…')
   if (scroll) requestAnimationFrame(() => panel.scrollIntoView({ block:'center' }))
   try {
     const { username, canManage } = await json('/api/admin')
     const label = username ? 'Change password' : 'Set up password'
-    panel.innerHTML = `<div class="account-heading"><h2>Admin sign-in</h2><span>${username ? 'Enabled' : 'GitHub only'}</span></div>
+    panel.innerHTML = `<div class="account-heading"><h2>Owner sign-in</h2><span>${username ? 'Enabled' : 'GitHub only'}</span></div>
       <p>${username ? `Sign in as <b>${e(username)}</b> or use your GitHub account. Both open the same library and history.`
         : 'Add a username and password for this account. You can always sign in with GitHub to recover access.'}</p>
       <p role="status" class="account-status"></p>
@@ -292,14 +292,14 @@ export async function adminPanel(panel, scroll = false, success = '') {
         const proof = await passwordProof(password.value, salt)
         await save({username:username.value.trim(), salt, proof})
         await adminPanel(panel, false, 'Password saved. You can now sign in with either method.')
-        toast('Admin sign-in updated')
+        toast('Owner sign-in updated')
       } catch (err) {
         await adminPanel(panel)
         feedback(panel, err.message)
       } finally { restore(); form.reset() }
     }
   } catch {
-    panel.innerHTML = '<h2>Admin sign-in</h2><p role="status">Couldn’t load sign-in options. Try again in a moment.</p><div><button class="btn">Retry</button></div>'
+    panel.innerHTML = '<h2>Owner sign-in</h2><p role="status">Couldn’t load sign-in options. Try again in a moment.</p><div><button class="btn">Retry</button></div>'
     panel.querySelector('button').onclick = () => adminPanel(panel)
   }
 }

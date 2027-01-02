@@ -119,7 +119,7 @@ function directStudent() {
   const url = new URL(window.location.href)
   const secure = url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')
   if (backend() || window.top !== window || !secure) {
-    throw new Error('Open the original student link in its own secure tab.')
+    throw new Error('Open the original invitation link in its own secure tab.')
   }
   if (directUser) throw new Error('Sign out of your current account before continuing.')
 }
@@ -136,7 +136,7 @@ async function studentPost(action, body) {
     if (res.status === 409) throw new Error('Another account is signed in. Sign out in Settings before continuing.')
     if (res.status >= 500) throw new Error('Sign-in is temporarily unavailable. Please try again later.')
     if (action === 'inspect' || action === 'accept') throw new Error('This invitation is invalid, expired or already used. Ask your admin for a new link.')
-    throw new Error('Check your student username and password and try again.')
+    throw new Error('Check your username and password and try again.')
   }
   return data
 }

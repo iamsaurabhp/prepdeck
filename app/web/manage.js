@@ -94,7 +94,7 @@ function detailsDialog(kind, item, course, ui) {
     (isCourse ? '<div class="grid2">' +
       input('Exam code', 'examCode', item?.examCode, 'required maxlength="64"') +
       input('Instructor (optional)', 'instructor', item?.instructor, 'maxlength="150"') +
-      '</div><h3>Personal practice settings</h3><div class="grid2">' +
+      '</div><h3>Course defaults</h3><div class="grid2">' +
       input('Pass mark (%)', 'pass', item?.pass ?? 75, 'type="number" required min="1" max="100"') +
       input('Time limit (minutes)', 'minutes', item?.minutes ?? 90, 'type="number" required min="0" max="1440"') +
       '</div><p class="muted">Use 0 minutes for untimed tests. Changes apply to new attempts.</p>'
@@ -340,7 +340,7 @@ export async function manage(root, ui) {
     '<button type="button" class="btn ' + style + '" data-manage="' + key + '" aria-label="' +
     e(title || label) + '" title="' + e(title || label) + '">' + (image ? icon(image) : '') +
     (label ? ' ' + e(label) : '') + '</button>'
-  root.innerHTML = '<div class="stack">' +
+  root.innerHTML = '<div class="stack course-manager">' +
     (course ? '<div class="actions">' + button('back', 'back', test ? 'Tests' : 'Courses', 'ghost small') +
       (test ? '<span class="muted">' + e(course.title) + '</span>' : '') + '</div>' : '') +
     '<div class="toolbar"><h2 data-manager-heading tabindex="-1">' + e(heading) + '</h2>' + button('create', 'plus', 'New ' + kind, 'primary') +
