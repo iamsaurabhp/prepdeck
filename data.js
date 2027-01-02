@@ -57,8 +57,13 @@ function restorePending() {
     }catch{change('An incomplete browser draft was skipped. Saved records are unaffected.')}
   }
   for(const r of items) {
-    if(store.session.user.role==='student' && (!['attempt','settings','bookmark'].includes(r.kind)
-       || (r.kind==='attempt'&&!store.session.user.courseIds.includes(r.value?.courseId))))continue
+    const user=store.session.user
+    if(user.role==='student'){
+      const editor=user.access?.permissions?.editCourses===true
+      const edit=['course','test','question'].includes(r.kind)||(r.kind==='profile'&&r.id==='course-order')
+      if(!['attempt','settings','bookmark'].includes(r.kind)&&!(editor&&edit))continue
+      if(r.kind==='attempt'&&!editor&&!user.courseIds.includes(r.value?.courseId))continue
+    }
     const key=r.kind+'/'+r.id, server=store.rows.get(key)
     if(server && JSON.stringify(server.value)===JSON.stringify(r.value)) {
       localStorage.removeItem(prefix+key)

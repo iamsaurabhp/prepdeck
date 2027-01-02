@@ -134,23 +134,29 @@ export function correct(key, picked) {
  * @param {string} login
  * @param {boolean} local
  * @param {string} date
- * @param {boolean} student
+ * @param {string} role
+ * @param {boolean} edit
+ * @param {boolean} directory
  */
-export function mount_app(login, local, date, student) {
-    const val3 = +local;
-    const val4 = +student;
-    let ptr0, len0, ptr1, len1;
+export function mount_app(login, local, date, role, edit, directory) {
+    const val4 = +local;
+    const val5 = +edit;
+    const val6 = +directory;
+    let ptr0, len0, ptr1, len1, ptr2, len2;
     try {
         ptr0 = passStringToWasm0(login, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         len0 = WASM_VECTOR_LEN;
         ptr1 = passStringToWasm0(date, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         len1 = WASM_VECTOR_LEN;
+        ptr2 = passStringToWasm0(role, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len2 = WASM_VECTOR_LEN;
     } catch (e) {
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
         if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.mount_app(ptr0, len0, val3, ptr1, len1, val4);
+    const ret = wasm.mount_app(ptr0, len0, val4, ptr1, len1, ptr2, len2, val5, val6);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }

@@ -1,8 +1,8 @@
 # Prepdeck
 
-[Open Prepdeck](https://iamsaurabhp.github.io/prepdeck/) · [Student sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#student)
+[Open Prepdeck](https://iamsaurabhp.github.io/prepdeck/) · [User sign-in](https://quiz-study.iamsaurabhp-work.workers.dev/#student)
 
-Prepdeck combines timed mock exams, focused practice, answer reviews and topic analytics. The administrator invites students, assigns courses and can review scores. Students manage their own study sessions and bookmarks.
+Prepdeck combines timed mock exams, focused practice, answer reviews and topic analytics. The owner can invite users, assign courses and grant permission to manage users, edit courses or view results. Sign in with **Owner** for the original account or **User** for any invited account, including Admins and Editors.
 
 ## Project layout
 

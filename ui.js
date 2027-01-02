@@ -66,7 +66,7 @@ const waitingViews = {
   chart: ['Preparing your analytics', 'scores'],
   history: ['Finding your attempts', 'list'],
   bookmark: ['Finding your bookmarks', 'list'],
-  students: ['Opening your student list', 'list'],
+  students: ['Loading users', 'list'],
   manage: ['Opening course manager', 'list'],
   settings: ['Opening your settings', 'list'],
   coverage: ['Checking course coverage', 'coverage']
@@ -103,9 +103,17 @@ export function confirm(title,body,buttonText='Confirm') {
     d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true})
   })
 }
-let timer
-export function toast(text) {
+let timer, pageNotice
+export function dismissPageNotice() {
+  if (!pageNotice) return
+  clearTimeout(timer)
+  pageNotice.classList.remove('visible')
+  pageNotice.textContent=''
+  pageNotice=null
+}
+export function toast(text, pageOnly=false) {
   const out=document.querySelector('#toast')
+  pageNotice=pageOnly ? out : null
   out.textContent=text;out.classList.add('visible')
   clearTimeout(timer);timer=setTimeout(()=>out.classList.remove('visible'),4800)
 }

@@ -2,14 +2,19 @@ import wasm, {mount_app,set_page,correct} from './prepdeck.js'
 import {prepare,signOut,split} from './transport.js'
 import {store,all,init,attempts,put,value,whenChanged,courses,startImages,conflictDrafts,refresh,waiting,closeStudy} from './data.js'
 import {pct,installGrader,timingState} from './engine.js'
-import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView,clock} from './ui.js'
+import {e,icon,button as btn,date,modal,close,toast,confirm,courseOptions,busyButton,loadingView,clock,dismissPageNotice} from './ui.js'
 import {setup,openAttempt,summary,leaveQuiz,checkExpired,practiceSize} from './quiz.js'
 
 import {adminPanel,loginScreen,openAccount,prepareInvite} from './account.js'
 
 const $=x=>document.querySelector(x)
 const student=()=>store.session?.user?.role==='student'
-const canStudy=id=>!!id&&(!student() || store.catalog.courses.some(c=>c.id===id))
+const permissions=()=>store.session?.user?.access?.permissions||{}
+const canEdit=()=>!student()||permissions().editCourses===true
+const directory=()=>!store.session?.local&&(!student()||!!permissions().manageUsers||!!permissions().viewResults)
+const restricted=page=>(page==='manage'&&!canEdit())||(page==='students'&&!directory())
+const roleLabel=()=>student()?({admin:'Admin',editor:'Editor'}[store.session.user.access?.role]||'User'):'Owner'
+const canStudy=id=>!!id&&(canEdit() || store.catalog.courses.some(c=>c.id===id))
 const nav=new Set(['home','practice','mock','bookmark','history','chart','manage','students','settings'])
 let view='home',options={},token=0,previous=0,refreshing=false
 let locked=false,expiresAt=0,expiryTimer,syncTimer
@@ -97,7 +102,7 @@ window.addEventListener('prepdeck:expired',expire)
 window.addEventListener('storage',event=>{
   if(event.key===logoutKey&&event.newValue===store.session?.user?.id&&!split())expire()
 })
-const ui={e,icon,modal,close,toast,confirm,go,rerender:()=>go(view,options,true)}
+const ui={e,icon,modal,close,toast,confirm,go,updateBadges,rerender:()=>go(view,options,true)}
 let syncError=''
 const syncStatus=(err=syncError)=>{
   if(locked)return
@@ -164,8 +169,8 @@ document.addEventListener('keydown',event=>{
     event.preventDefault()
     setMenu(false)
   }else if(event.key==='Tab'){
-    const first=$('#rail .brand'),last=$('#rail .profile')
-    if(document.activeElement===(event.shiftKey?first:last)){
+    const first=$('#rail .brand'),last=$('#rail nav button:last-of-type')
+    if(first&&last&&document.activeElement===(event.shiftKey?first:last)){
       event.preventDefault()
       ;(event.shiftKey?last:first).focus()
     }
@@ -173,7 +178,8 @@ document.addEventListener('keydown',event=>{
 })
 async function go(page,opts={},hold=false) {
   if(expired())return
-  if((student()&&['students','manage'].includes(page))||(store.session?.local&&page==='students'))return
+  if(restricted(page))return
+  if(page!==view)dismissPageNotice()
   const current=++token
   leaveQuiz(view==='quiz'&&page!=='quiz'&&!hold)
   setMenu(false)
@@ -228,7 +234,7 @@ function dashboard(){
     const used=seen.get(a.courseId)
     for(const [id,picks] of Object.entries(a.answers))if(picks.length)used.add(id)
   }
-  return JSON.stringify({student:student(),favorite:prefs().favorite||'',practice_size:practiceSize(),completed,correct,answered,resume,
+  return JSON.stringify({student:!canEdit(),favorite:prefs().favorite||'',practice_size:practiceSize(),completed,correct,answered,resume,
     courses:courses().map(c=>({id:c.id,title:c.title,code:c.examCode,instructor:c.instructor||'',
       count:Math.max(0,c.tests.reduce((s,t)=>s+t.questionCount,0)),tests:c.tests.length,
       seen:seen.get(c.id)?.size||0,latest:latest.get(c.id),last:Math.max(0,last.get(c.id)||0)}))})
@@ -336,15 +342,15 @@ function settings(root,admin=false){
     <div class="actions"><button class="btn primary">Save preferences</button>
     <button type="button" id="install-app" class="btn" ${installOffer?'':'hidden'}>${icon('download')} Install Prepdeck</button></div></form></div>
     ${local||learner?'':'<section id="admin-panel" class="panel stack"></section>'}
-    ${learner?`<div class="panel stack"><h2>Student account</h2>
-      <p>Signed in as <b>${e(store.session.user.login)}</b>. Your administrator can see your scores and assign courses. Your answers and bookmarks stay in your profile.</p>
-      <p class="muted">Sign in with this username on another device to continue. Ask the administrator for a new link if you need to reset your password.</p>
+    ${learner?`<div class="panel stack"><h2>${roleLabel()} account</h2>
+      <p>Signed in as <b>${e(store.session.user.login)}</b>. The owner and people with results access can see your scores. Your answers and bookmarks stay in your profile.</p>
+      <p class="muted">Sign in with this username on another device to continue. Ask the owner for a new link if you need to reset your password.</p>
       <div class="actions">${btn('sync',icon('sync')+' Check for updates')}${btn('logout','Sign out')}</div></div>`:`
-    <div class="panel stack"><h2>Data & sync</h2><p>${local?'Progress is saved to SQLite on this computer. All browsers using this local address share one profile.':'Progress is saved to your private D1 database. Sign in with GitHub or your admin password to continue on another device.'}</p>
+    <div class="panel stack"><h2>Data & sync</h2><p>${local?'Progress is saved to SQLite on this computer. All browsers using this local address share one profile.':'Progress is saved to your private D1 database. Sign in with GitHub or your owner password to continue on another device.'}</p>
     <div class="actions">${btn('sync',icon('sync')+' Check for updates')}${btn('backup',icon('download')+' Export progress')}${btn('restore','Restore progress')}<input hidden type="file" accept=".json" id="fileRestore"></div>
     <small>Use a progress file when moving to a new installation of the same question bank.</small></div>
     ${drafts.length?`<div class="panel stack"><h2>Conflicting edits</h2><p>A different browser saved changes first. You can download your ${drafts.length} local draft(s) as JSON and compare them with the current records. Apply any changes manually in the editor.</p><div>${btn('drafts','Download drafts')}</div></div>`:''}
-    <div class="panel stack"><h2>Course defaults</h2><p>Set a personal target score and timer separately for each course. Targets are practice settings, not official exam results.</p><div>${btn('manage','Manage courses '+icon('arrow'))}</div></div>
+    <div class="panel stack"><h2>Course defaults</h2><p>Set the target score and timer for each course. These defaults apply to everyone studying that course. Targets are practice settings, not official exam results.</p><div>${btn('manage','Manage courses '+icon('arrow'))}</div></div>
     ${local?'':`<div>${btn('logout','Sign out')}</div>`}`}`
   root.querySelector('#install-app').onclick=async ev=>{
     if(!installOffer)return
@@ -357,7 +363,7 @@ function settings(root,admin=false){
     ev.preventDefault()
     const fields=Object.fromEntries(new FormData(ev.target))
     const restore=busyButton(ev.submitter,'Saving…')
-    try {await put('settings','preferences',{...fields,size:Number(fields.size)});applyTheme();toast('Preferences saved')} catch(err){toast(err.message)}
+    try {await put('settings','preferences',{...fields,size:Number(fields.size)});applyTheme();toast('Preferences saved',true)} catch(err){toast(err.message)}
     finally{restore()}
   }
   if(learner)return
@@ -392,7 +398,7 @@ async function sync(force=false) {
     }else if(changed&&!$('#modal').open&&['home','history','bookmark'].includes(view)){
       await ui.rerender()
     }
-    if(force)toast('Up to date')
+    if(force)toast('Up to date',true)
   }catch(err){reportSync(err.message)}
   finally{refreshing=false}
 }
@@ -403,7 +409,7 @@ document.addEventListener('click',async ev=>{
   const {action:a,id}=b.dataset
   let restore
   try{
-    if(student()&&['manage','students','backup','restore','drafts'].includes(a))return
+    if(restricted(a)||(student()&&['backup','restore','drafts'].includes(a)))return
     if((a==='practice'||a==='mock')&&(view==='practice'||view==='mock')&&a!==view){
       const courseId=$('.builder select[name=course]')?.value
       return go(a,courseId?{courseId}:{})
@@ -420,7 +426,7 @@ document.addEventListener('click',async ev=>{
     if(a==='course'||a==='course-mock')return go(a==='course'?'practice':'mock',{courseId:id})
     if(a==='menu')setMenu(!document.body.classList.contains('open'),b)
     if(a==='sync'){
-      restore=busyButton(b,b.closest('#sync')?'Retrying…':'Checking for updates…')
+      restore=busyButton(b,b.closest('.history-tools')?'':b.closest('#sync')?'Retrying…':'Checking for updates…')
       return await sync(true)
     }
     if(a==='warm')return go('practice',{courseId:$('#quick').value,quick:true})
@@ -478,7 +484,7 @@ async function main(){
       const error=loginError||(location.search.includes('auth=')?'Sign-in failed. Use the GitHub account configured for this library.':'')
       return await loginScreen($('#root'),store.session.configured,error)
     }
-    const roster=!student()&&!store.session.local&&(location.hash==='#students'||sessionStorage.getItem('prepdeck:students')==='open')
+    const roster=directory()&&(location.hash==='#students'||sessionStorage.getItem('prepdeck:students')==='open')
     if(!store.session.local){
       sessionStorage.removeItem('prepdeck:students')
       if(['#students','#owner'].includes(location.hash))history.replaceState(null,'',location.pathname)
@@ -486,7 +492,7 @@ async function main(){
     const account=!store.session.local&&openAccount()&&!student()
     applyTheme()
     installGrader(correct)
-    mount_app(store.session.user.login,!!store.session.local,date(Date.now()),student())
+    mount_app(store.session.user.login,!!store.session.local,date(Date.now()),roleLabel(),canEdit(),directory())
     startImages()
     window.addEventListener('attemptconflict',ev=>{
       if((view==='quiz'||view==='result')&&options.id===ev.detail){
