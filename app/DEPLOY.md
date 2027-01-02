@@ -33,14 +33,34 @@ npx.cmd wrangler login
 npx.cmd wrangler whoami
 ```
 
-Check the account and Worker name in `wrangler.jsonc` before deploying. The default Worker and database are both named `quiz-study`. For a **new database only**, run `npx.cmd wrangler d1 create quiz-study --update-config=false`. Replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc` with the database UUID. Keep the binding named `DB`.
+Check the account and Worker name before deploying. The default Worker and database are both named `quiz-study`. For a **new database only**, run `npx.cmd wrangler d1 create quiz-study --update-config=false`. Find the UUID of an existing database with `npx.cmd wrangler d1 list`.
+
+Keep `wrangler.jsonc` as the shareable template. On a new installation create the local settings file once.
+
+```powershell
+New-Item -ItemType Directory -Path .local -Force | Out-Null
+if (-not (Test-Path -LiteralPath .local/.env)) {
+  Copy-Item -LiteralPath env.example -Destination .local/.env
+}
+```
+
+Edit `.local/.env` on this machine. A matching environment variable overrides the file. A command-line `--api` or `--bank` overrides the corresponding setting. `--demo` always runs a local preview.
+
+| Setting | Purpose |
+| --- | --- |
+| `PREPDECK_D1_ID` | UUID of the existing D1 database. Required for the cloud deployment. |
+| `PREPDECK_PUBLIC_ORIGIN` | Public HTTPS Worker origin with no path, credentials or query string. The Pages launcher publishes this address. |
+| `PREPDECK_BANK_DIR` | Optional absolute path to the private question bank. Leave blank to use `.local/bank-path.txt` or the adjacent bank folder. |
+
+`npm.cmd run config:cloud` validates the UUID and creates `.local/cloud/wrangler.jsonc`. It leaves the source template unchanged. Keep the entire `.local` folder private, including this file, local settings, study data and backups. Regenerate the config before using Wrangler after a settings change. Run `npm.cmd run check:cloud` after building to check the Worker bundle without publishing it.
 
 For an existing installation, reuse its UUID and export a backup first. Apply [all pending migrations](https://developers.cloudflare.com/d1/reference/migrations/), including `0006.sql` for session revocation and `0007.sql` for roles. Deploy the new Worker after migration. Migration 0007 adds two fields without rewriting an existing login, invitation, assignment or score. Existing invited accounts remain regular users.
 
 ```powershell
-npx.cmd wrangler d1 migrations apply quiz-study --remote
-npx.cmd wrangler d1 migrations list quiz-study --remote
-npx.cmd wrangler deploy
+npm.cmd run check:cloud
+npx.cmd wrangler d1 migrations apply quiz-study --remote --config .local/cloud/wrangler.jsonc
+npx.cmd wrangler d1 migrations list quiz-study --remote --config .local/cloud/wrangler.jsonc
+npm.cmd run deploy
 ```
 
 Save the printed HTTPS origin, for example `https://quiz-study.example.workers.dev`. Replace all example addresses with your actual ones. The sign-in screen is public. The Worker blocks the bank and results until configured and authenticated.
@@ -48,6 +68,8 @@ Save the printed HTTPS origin, for example `https://quiz-study.example.workers.d
 ## 3. Configure owner-only GitHub sign-in
 
 [Register a dedicated GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app). Use the Worker origin as the homepage and the Worker origin plus `/auth/callback` as the authorization callback, **even when you use Pages**. Generate a client secret. The Worker requests [no additional OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps) and reads the public profile to verify your numeric ID. It needs no repository or email permissions.
+
+For local Worker experiments, copy `.dev.vars.example` to `.dev.vars` beside the source template and use separate test credentials. Keep production credentials in [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/). The projectâ€™s `.local/.env` supplies build settings only. No signing key, OAuth client secret or owner credential belongs there.
 
 Enter the client ID and secret at the corresponding [Wrangler prompts](https://developers.cloudflare.com/workers/wrangler/commands/workers/). For `GITHUB_OWNER_ID`, use the numeric `id` from `https://api.github.com/users/YOUR_LOGIN`. For `SESSION_SECRET`, generate 64 random hexadecimal characters using a password manager. For `APP_ORIGIN`, enter the Worker HTTPS origin without a trailing slash.
 
@@ -79,7 +101,7 @@ Keep the owner's numeric GitHub ID stable. The owner controls roles in **Users â
 
 ## 4. Publish the optional GitHub Pages launcher
 
-1. Run `npm.cmd run build:pages -- --api https://quiz-study.example.workers.dev` with your actual Worker origin. HTTPS is required. Keep the OAuth callback and `APP_ORIGIN` on the Worker.
+1. Run `npm.cmd run build:pages` after setting `PREPDECK_PUBLIC_ORIGIN`, or supply the address with `npm.cmd run build:pages -- --api https://quiz-study.example.workers.dev`. HTTPS is required. Keep the OAuth callback and `APP_ORIGIN` on the Worker.
 2. Inspect `.local/pages/` before publication. Only public assets and the launcher belong there. Keep the private bank, database, grading keys, secrets, exports, dependencies and build directories out of Git.
 3. Copy the contents of `.local/pages/` to the Pages repository root. Keep sanitized source under `app/` and exclude it in `_config.yml`. In GitHub Pages settings, select deployment from `main` and `/(root)`.
 4. The launcher opens the configured Worker for sign-in and does not accept a custom destination. It forwards only the owner, user, directory and owner preferences screens. It discards incoming query parameters and removes the old tab's sign-in credentials. Do not forward invitation links through Pages.
@@ -99,7 +121,8 @@ Keep the original bank and a private progress export. The app's 128 MiB backup l
 
 ```powershell
 $Backup = Join-Path $env:LOCALAPPDATA "Prepdeck-$(Get-Date -Format yyyyMMdd-HHmmss).sql"
-npx.cmd wrangler d1 export quiz-study --remote --output "$Backup"
+npm.cmd run config:cloud
+npx.cmd wrangler d1 export quiz-study --remote --config .local/cloud/wrangler.jsonc --output "$Backup"
 ```
 
 On updates, repeat the build, migration and deployment checks with the same D1 UUID. Republish the Pages output if the frontend or Worker origin changed. Monitor [Worker requests](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) and [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) as usage grows.

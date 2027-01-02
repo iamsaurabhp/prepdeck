@@ -3,6 +3,10 @@ node_modules/
 .dev.vars*
 !.dev.vars.example
 .env*
+*.pem
+*.pfx
+*.key
+*.sql.gz
 .local/
 dist/
 bank/

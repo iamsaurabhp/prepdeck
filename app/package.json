@@ -13,7 +13,9 @@
     "build:pages": "node scripts/build-pages.mjs",
     "build:rust": "node scripts/rust.mjs",
     "test": "node --test test/*.test.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "config:cloud": "node scripts/configure-cloud.mjs",
+    "check:cloud": "npm run config:cloud && wrangler deploy --dry-run --config .local/cloud/wrangler.jsonc",
+    "deploy": "npm run config:cloud && npm run build && wrangler deploy --keep-vars --config .local/cloud/wrangler.jsonc"
   },
   "overrides": {
     "miniflare": {

@@ -63,9 +63,23 @@ The local version does not publish data. For cross-device access, follow [DEPLOY
 
 After setting up the cloud app, transfer any local history once with **Export progress** and **Restore progress**. From then on, use the same hosted address on each device. The local installation remains a separate profile.
 
+## Configuration
+
+The Windows launcher works with its current bank location and needs no cloud credentials. For a custom setup, copy [env.example](env.example) to `.local/.env` and fill in only the settings you need. The deployment guide explains [which values stay private](DEPLOY.md#2-set-up-cloudflare-and-d1). The same source template works on multiple machines.
+
 ## Development
 
 The compiled app is included. Rust and Leptos handle the application shell, navigation display, dashboard, course filtering and grading. JavaScript handles quiz screens, editing, history, sync, and the browser APIs. Charts and editors load on demand. While the tab is active, the app checks for changes about every 30 seconds using an ETag. Unchanged history returns an empty response. The upload and course data are private in the hosted setup.
+
+The main implementation paths are grouped by responsibility.
+
+| Change | Start here |
+| --- | --- |
+| Course search and pagination | `rust-ui/src/dashboard.rs` indexes each snapshot once. Components share the immutable index. |
+| Quiz timing and scoring | `web/engine.js` handles attempt state. `src/grading.js` verifies invited users’ submissions. |
+| Roles and access | `web/roles.js` defines role defaults and UI permissions. `src/auth.js` validates stored policy. The Worker checks permissions on each request. |
+| Course files | `src/bank-paths.js` defines allowed bank paths. `src/sharing.js` limits users to assigned content. |
+| Local and hosted builds | `scripts/config.mjs` reads machine settings. `scripts/assets.mjs` lists browser files. `scripts/configure-cloud.mjs` prepares the deployment binding. |
 
 To rebuild the Rust module, install stable Rust and run the following in the app folder.
 
