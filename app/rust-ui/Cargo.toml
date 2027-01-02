@@ -17,7 +17,7 @@ web-sys = { version = "0.3", features = ["Document","Window","Element","HtmlElem
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = true
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
