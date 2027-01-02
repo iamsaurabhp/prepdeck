@@ -61,10 +61,66 @@ export function reviewMap(attempts) {
 export function mergeQuestion(q,s) {
   return {...q,key:s.correctOptionIds, explanation:s.explanation, feedback:s.optionFeedback||{}}
 }
-export function newAttempt({mode,title,courseId,examCode,testId=null,minutes,pass,questions},now=Date.now()) {
-  return {id:crypto.randomUUID(),mode,title,courseId,examCode,testId,pass,
+export function newAttempt({mode,title,courseId,examCode,testId=null,minutes,pass,questions,timing},now=Date.now()) {
+  const attempt={id:crypto.randomUUID(),mode,title,courseId,examCode,testId,pass,
     createdAt:now,finishedAt:null,deadline:minutes>0?now+minutes*60000:null,
     ids:questions.map(q=>q.id),revisions:Object.fromEntries(questions.filter(q=>q.version).map(q=>[q.id,q.version])),
     position:0,answers:{},checked:[],flagged:[],score:null}
+  const overtime=timing?.overtime===true, canPause=timing?.canPause===true
+  if(mode==='mock'&&minutes>0&&(overtime||canPause)){
+    attempt.timing={overtime,canPause,pausedMs:0,pausedAt:null}
+  }
+  return attempt
+}
+
+// Keep the original deadline immutable. Capture only pause transitions so a
+// suspended tab, reload or second device can reconstruct the same active time.
+export function timingState(a,now=Date.now()) {
+  const timed=a.deadline!=null, t=a.timing
+  const done=a.finishedAt!=null||!!a.score
+  const paused=!done&&t?.pausedAt!=null
+  const pauseMs=(t?.pausedMs??0)+(paused?Math.max(0,now-t.pausedAt):0)
+  const limit=timed?Math.max(0,a.deadline-a.createdAt):0
+  const active=Math.max(0,(paused?t.pausedAt:a.finishedAt??now)-a.createdAt-(t?.pausedMs??0))
+  const elapsed=timed&&!t?.overtime?Math.min(active,limit):active
+  const remaining=Math.max(0,limit-elapsed)
+  const extra=timed&&t?.overtime?Math.max(0,elapsed-limit):0
+  const expired=timed&&!done&&!paused&&!t?.overtime&&now>=a.deadline+pauseMs
+  return {elapsed,remaining,extra,limit,paused,pauseMs,expired}
+}
+
+export function pauseAttempt(a,now=Date.now()) {
+  const t=a.timing
+  if(!t?.canPause||a.score||a.finishedAt!=null||t.pausedAt!=null||timingState(a,now).expired)return false
+  t.pausedAt=Math.max(now,a.createdAt+t.pausedMs)
+  return true
+}
+
+export function resumeAttempt(a,now=Date.now()) {
+  const t=a.timing
+  if(!t?.canPause||a.score||a.finishedAt!=null||t.pausedAt==null)return false
+  t.pausedMs+=Math.max(0,now-t.pausedAt)
+  t.pausedAt=null
+  return true
+}
+
+const validMs=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000
+export function validTiming(a) {
+  if(!Object.hasOwn(a,'timing'))return true
+  const t=a.timing
+  if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).length!==4||
+    typeof t.overtime!=='boolean'||typeof t.canPause!=='boolean'||(!t.overtime&&!t.canPause)||
+    a.mode!=='mock'||!validMs(a.createdAt)||!validMs(a.deadline)||a.deadline<=a.createdAt||
+    !validMs(t.pausedMs)||(!t.canPause&&t.pausedMs!==0))return false
+  const firstActive=a.createdAt+t.pausedMs
+  if(!validMs(firstActive)||!validMs(a.deadline+t.pausedMs))return false
+  if(a.updatedAt!=null&&(!validMs(a.updatedAt)||firstActive>a.updatedAt))return false
+  if(t.pausedAt!==null){
+    return t.canPause&&!a.score&&a.finishedAt==null&&validMs(t.pausedAt)&&t.pausedAt>=firstActive&&
+      (a.updatedAt==null||t.pausedAt<=a.updatedAt)&&(t.overtime||t.pausedAt<a.deadline+t.pausedMs)
+  }
+  if(a.finishedAt==null)return !a.score
+  return validMs(a.finishedAt)&&a.finishedAt>=firstActive&&
+    (a.updatedAt==null||a.finishedAt<=a.updatedAt)&&(t.overtime||a.finishedAt<=a.deadline+t.pausedMs)
 }
 

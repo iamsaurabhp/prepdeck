@@ -149,3 +149,42 @@ button.question-position .icon{transform:rotate(90deg);width:16px;height:16px}
   .in-quiz .quiz-head,.quiz-main>.quiz-actions,.builder .setup-launch{position:static}
   .in-quiz .quiz-head .bar{display:none}
 }
+
+/* The timer and its controls share a single row even on a narrow phone. */
+.timing-options{padding-block:12px;border-block:1px solid var(--line)}
+.timing-options .checkbox{min-height:42px;cursor:pointer;font-size:14px;font-weight:550}
+#timing-note{display:block;line-height:1.45}
+.resume-match{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 14px;background:var(--soft);border-radius:10px}
+.resume-match strong,.resume-match small{display:block}
+.resume-match strong{font-size:14px}
+.resume-match .btn{min-height:44px}
+.exam-break{max-width:530px;margin:clamp(6px,9vh,80px) auto 0;width:100%}
+.exam-break h2{font-size:clamp(26px,4vw,36px);line-height:1.1}
+.exam-break h2:focus{outline:none}
+.exam-break p{max-width:43ch;line-height:1.55;color:var(--label)}
+.exam-break .btn{min-height:44px}
+.break-clock,.result-timing{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;color:var(--muted);font-size:14px}
+.break-clock .time{font-size:22px}
+.break-clock b,.result-timing b{font-variant-numeric:tabular-nums}
+.result-timing{gap:6px 18px;font-size:13px}
+.result-timing b{margin-left:3px;color:var(--ink)}
+.result-timing .over-limit b,.time.overtime{color:var(--accent);font-weight:700}
+.time.overtime{box-shadow:inset 0 0 0 1px currentColor}
+@media(max-width:600px){
+  .in-quiz .quiz-head [data-q=pause] span{display:none}
+  .in-quiz .quiz-head [data-q=pause]{width:40px;min-width:40px;padding-inline:4px}
+  .in-quiz .quiz-head [data-q=pause] svg{stroke-width:3}
+  .in-quiz .quiz-head:has([data-q=pause]) [data-q=focus]{font-size:0;gap:0;width:40px;min-width:40px;padding-inline:4px}
+  .in-quiz .quiz-head:has([data-q=pause]) [data-q=focus] .icon{display:block;width:17px;height:17px}
+  .in-quiz .quiz-head:has([data-q=pause]) .time{padding:5px;font-size:12px;gap:4px}
+  .exam-break .actions{display:grid}
+  .resume-match>div{min-width:0;flex:1 1 125px}
+  .resume-match{padding:10px}
+  .builder .timing-options{padding-block:8px}
+  .result-timing{gap:5px 12px}
+}
+@media(max-width:370px){
+  .in-quiz .quiz-head:has([data-q=pause]) .actions{gap:3px}
+  .in-quiz .quiz-head:has([data-q=pause]) .btn:not([data-q=focus]){font-size:12px;padding-inline:5px}
+  .in-quiz .quiz-head:has([data-q=pause]) .time{padding-inline:4px}
+}
