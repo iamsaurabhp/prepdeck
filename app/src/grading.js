@@ -19,7 +19,11 @@ const matches = (a, b) => Object.keys(a).length === Object.keys(b).length &&
   Object.keys(a).every(k => Object.hasOwn(b, k) && a[k] === b[k])
 
 function sameSession(a, b) {
+  // The original time limit and policy stay fixed. Offline saves can combine
+  // several pause/resume cycles, so compare cumulative time, not event count.
   return ['id','mode','courseId','testId','createdAt','deadline','pass','examCode','title'].every(k => a[k] === b[k]) &&
+    a.timing?.overtime === b.timing?.overtime && a.timing?.canPause === b.timing?.canPause &&
+    (a.timing?.pausedMs ?? 0) >= (b.timing?.pausedMs ?? 0) &&
     a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && matches(a.revisions, b.revisions)
 }
 

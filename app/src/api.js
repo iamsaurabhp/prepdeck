@@ -1,5 +1,6 @@
 // Used by both the Worker and the local server, after authentication.
 import { verifyAttempt } from './grading.js'
+import { validTiming } from '../web/engine.js'
 const KINDS = new Set(['attempt', 'settings', 'bookmark', 'course', 'test',
   'question', 'revision', 'image', 'archive', 'profile'])
 const VERSIONED = new Set(['question', 'test', 'course'])
@@ -141,6 +142,9 @@ async function putRecord(request, env, owner, kind, id, student) {
     throw new InputError(400, 'Supply a nonnegative version and an object or null value.')
   }
   if (student) validateStudent(student, kind, id, value)
+  if (kind === 'attempt' && value !== null && !validTiming(value)) {
+    throw new InputError(400, 'Invalid mock exam timing.')
+  }
   if (student && kind === 'attempt') {
     const existing = version === 0 ? null : await db.prepare(
       'SELECT ' + COLUMNS + ' FROM app_records WHERE user_id=? AND kind=? AND id=?'
